@@ -5,7 +5,7 @@
 # name = "WarRig"
 # description = "WarRig Firmware Mod for the QIDI Q2: the printer's WarRig options in a WarRig tab, a WarRig panel in Prepare, with this print's choices written into the G-code when you slice, and a read-back of what the printer used."
 # author = "RuntimeRangerVS"
-# version = "1.5.9"
+# version = "1.7.1"
 # ///
 """WarRig for OrcaSlicer.
 
@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-PLUGIN_VERSION = "1.5.9"
+PLUGIN_VERSION = "1.7.1"
 LINK_APIS = (1, 2)               # WarRig Link contract versions this plugin knows
 CLIENT_NAME = "slicer"
 
@@ -85,7 +85,7 @@ CONF = {
     "plr": (0, 1), "lights_off": (0, 1), "timelapse": (0, 1), "dry_roll": (0, 1),
     "nm_on": (0, 1), "nm_lights": (0, 1), "nm_beep": (0, 1),
     "bk_auto": (0, 1), "bk_usb": (0, 1),
-    "tw_log": (0, 1), "tw_wifi": (0, 1), "tw_klip": (0, 1), "tw_tmc": (0, 1), "tw_tun": (0, 1), "tw_moves": (0, 1),
+    "tw_log": (0, 1), "tw_wifi": (0, 1), "tw_klip": (0, 1), "tw_tun": (0, 1), "tw_moves": (0, 1),
     "nm_from": (0, 1439), "nm_to": (0, 1439), "nm_fan": (0, 100), "nm_aux": (0, 100), "nm_bri": (5, 100),
     "brightness": (5, 100),
     "beep": (0, 1),             # Stock beeps (homing, print end, cancel) - on by default
@@ -98,7 +98,7 @@ for _n in range(4):
     CONF["pre%d_b" % _n] = (0, 120)
     CONF["pre%d_c" % _n] = (0, 65)
 # conf keys that change the printer's system: the screen applies them only while idle
-SYSTEM_CONF = ("tw_log", "tw_wifi", "tw_klip", "tw_tmc", "tw_tun", "tw_moves", "tw_fan")
+SYSTEM_CONF = ("tw_log", "tw_wifi", "tw_klip", "tw_tun", "tw_moves", "tw_fan")
 # keys that only exist on newer screens (shown as "needs BUILD 58" when missing from conf)
 NEWER_CONF = {"timelapse": 58, "tw_tun": 58, "tw_moves": 62}
 
@@ -112,6 +112,7 @@ STATUS_OBJECTS = (
     "gcode_macro%20_WARRIG=version,soak_left,soak_total",
     "toolhead=axis_minimum,axis_maximum",
     "warrig_hook=bed_wait",
+    "gcode_macro%20WARRIG_BED_DRY=left,total,mat,bed,chamber",
     "fan_generic%20cooling_fan=speed,rpm",
     "fan_generic%20auxiliary_cooling_fan=speed,rpm",
     "fan_generic%20chamber_circulation_fan=speed",
@@ -417,6 +418,13 @@ class Moonraker:
         return (r or {}).get("status", {}) if isinstance(r, dict) else {}
 
 
+def _fnum(v, default=0.0):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
 def _num(v, default=0):
     try:
         return int(v)
@@ -573,10 +581,21 @@ class WarRig:
             "soak_left": int(_num((s.get("gcode_macro _WARRIG") or {}).get("soak_left"), 0)),
             # (build 107) the print start waits for the bed to cool down; the printer screen can skip the wait
             "bed_wait": int(_num((s.get("warrig_hook") or {}).get("bed_wait"), 0)),
+            # drying filament on the bed (screen: Filament > Dry > On the bed)
+            "bed_dry": WarRig._bed_dry(s),
             "soak_total": int(_num((s.get("gcode_macro _WARRIG") or {}).get("soak_total"), 0)),
             # the plate from above (x0, y0, x1, y1), for the object map - Q2: 270 x 270
             "plate": WarRig._plate(s),
         }
+
+    @staticmethod
+    def _bed_dry(s):
+        m = s.get("gcode_macro WARRIG_BED_DRY") or {}
+        left = int(_num(m.get("left"), 0))
+        if left <= 0:
+            return None
+        return {"left": left, "total": int(_num(m.get("total"), left)), "mat": str(m.get("mat") or ""),
+                "bed": int(_num(m.get("bed"), 0)), "chamber": int(_num(m.get("chamber"), 0))}
 
     @staticmethod
     def _plate(s):
@@ -866,6 +885,100 @@ class WarRig:
             raise LinkError("Not an object in this print.")
         self.mr.gcode("WARRIG_OBJ_SPEED NAME=%s S=%d" % (n, p))
         return True
+
+    def extras(self):
+        """Slower-changing things, read about once a minute: the saved bed mesh, the tuning results (phase
+        correction, homing, input shaper test) and the print history."""
+        out = {}
+        try:
+            r = self.mr.get("/printer/objects/query?bed_mesh=profile_name,probed_matrix,mesh_min,mesh_max"
+                            "&warrig_phase&warrig_homing&warrig_shaper=state,new", timeout=3) or {}
+            st = (r.get("status") or {}) if isinstance(r, dict) else {}
+            bm = st.get("bed_mesh") or {}
+            mx = bm.get("probed_matrix") or []
+            if isinstance(mx, list) and len(mx) >= 2 and all(isinstance(row, list) and row for row in mx) and \
+                    any(abs(_fnum(v)) > 0 for row in mx for v in row):
+                out["mesh"] = {"name": str(bm.get("profile_name") or ""), "min": bm.get("mesh_min"), "max": bm.get("mesh_max"),
+                               "m": [[round(_fnum(v), 3) for v in row] for row in mx[:15]]}
+            ph = st.get("warrig_phase") or {}
+            if ph:
+                out["phase"] = {k: ph.get(k) for k in ("state", "on", "prof", "mx", "my", "when", "why") if k in ph}
+            ho = st.get("warrig_homing") or {}
+            if ho:
+                out["homing"] = {k: ho.get(k) for k in ("have", "sx", "sy", "ax", "ay", "saved", "why") if k in ho}
+            sh = st.get("warrig_shaper") or {}
+            if sh:
+                out["shaper_test"] = {"state": sh.get("state"), "new": sh.get("new")}
+        except LinkError:
+            pass
+        try:
+            h = self.mr.get("/server/history/list?limit=8&order=desc", timeout=3) or {}
+            jobs = []
+            for j in (h.get("jobs") or [])[:8]:
+                jobs.append({"file": str(j.get("filename") or ""), "status": str(j.get("status") or ""),
+                             "start": int(_fnum(j.get("start_time"))), "dur": int(_fnum(j.get("print_duration"))),
+                             "fil": round(_fnum(j.get("filament_used")) / 1000.0, 2)})
+            out["history"] = jobs
+            t = (self.mr.get("/server/history/totals", timeout=3) or {}).get("job_totals") or {}
+            out["totals"] = {"jobs": int(_num(t.get("total_jobs"), 0)), "time": int(_fnum(t.get("total_print_time"))),
+                             "fil": round(_fnum(t.get("total_filament_used")) / 1000.0, 1)}
+        except LinkError:
+            pass
+        return out
+
+    def _idle_only(self):
+        self._need_link()
+        st = self.mr.query()
+        if ((st.get("print_stats") or {}).get("state")) in ("printing", "paused"):
+            raise LinkError("Not while printing.")
+        return st
+
+    def _send_long(self, script):
+        """A command that heats or moves for a while: the answer comes later, so a slow answer means started."""
+        try:
+            self.mr.gcode(script, timeout=3)
+        except LinkError as e:
+            if "Can't reach" not in str(e):
+                raise
+
+    def ext_feed(self, temp, soft):
+        """Feeds and flushes 80 mm from the external spool at the chute and cools down (screen: Load EXT, last step)."""
+        self._idle_only()
+        t = max(190, min(300, int(_num(temp, 220))))
+        if soft and int(self.macros or 0) >= 40:
+            self._send_long("WARRIG_EXT_FEED T=2 S=%d" % t)
+        else:
+            self._send_long("M604 S%d T2\nM106 S255\nG4 P2000\nM106 S0\nM104 S0" % t)
+        return t
+
+    def eject_slot(self, slot):
+        """Winds a slot's filament back into the box and clears the slot for a new spool (print macros 65)."""
+        if int(self.macros or 0) < 65:
+            raise LinkError("Needs a newer WarRig on the printer.")
+        n = int(_num(slot, -1))
+        if not 0 <= n < 16:
+            raise LinkError("Not a BOX slot.")
+        self._idle_only()
+        self._send_long("WARRIG_EJECT SLOT=%d" % n)
+        return n
+
+    def bed_dry(self, mat, bed, chamber, hours):
+        """Dries filament on the bed with the chamber heater (screen: Filament > Dry > On the bed)."""
+        self._idle_only()
+        m = re.sub(r"[^A-Za-z0-9-]", "", str(mat or ""))[:12] or "PLA"
+        b = max(40, min(110, int(_num(bed, 70))))
+        c = max(0, min(65, int(_num(chamber, 55))))
+        h = max(1, min(24, int(_num(hours, 12))))
+        self.mr.gcode("WARRIG_BED_DRY MAT=%s BED=%d CHAMBER=%d MIN=%d" % (m, b, c, h * 60), timeout=4)
+        return h
+
+    def bed_dry_add(self):
+        self._need_link()
+        self.mr.gcode("WARRIG_BED_DRY_ADD MIN=60", timeout=4)
+
+    def bed_dry_stop(self):
+        self._need_link()
+        self.mr.gcode("WARRIG_BED_DRY_STOP", timeout=4)
 
     def ext_retract(self, temp, soft):
         """Pulls the external spool's filament back out of the extruder gears, no cut (print macros 60, like the
@@ -1294,6 +1407,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;p
  <button class="nav" data-page="presets">Presets &amp; night mode</button>
  <button class="nav" data-page="system">System</button>
  <button class="nav" data-page="air">Air system</button>
+ <button class="nav" data-page="history">History</button>
  <button class="nav" data-page="settings">Plugin settings</button>
  <div style="flex:1"></div>
  <div class="box" style="padding:10px 12px;font-size:12px" id="syncbox"><b id="sync">Connecting…</b><div class="sub" id="syncsub"></div></div>
@@ -1363,6 +1477,8 @@ function pOverview(){
  h+='</div><div class="cola">';
  var on=[];for(var k in VARNAMES){var v=V(k);if(v===undefined)continue;if(String(v)!==String(DEF[k])){var n=VARNAMES[k];on.push([n[0],n[1]?(n[1][v]||v):(k==='warrig_chamber_pre'?v+'°':'On')]);}}
  h+='<div class="box"><div class="h" style="font-size:18px;margin-bottom:6px">Changed on the printer</div>'+(on.length?on.map(function(x){return '<div class="kv"><span style="color:var(--t2)">'+esc(x[0])+'</span><b>'+esc(x[1])+'</b></div>';}).join(''):'<div class="sub">Nothing. The printer prints like stock.</div>')+'<button class="btn p" style="width:100%;margin-top:10px" data-go="start">Edit printer options</button></div>';
+ h+=maintBox(false);
+ var bdy=(p.status||{}).bed_dry;if(bdy)h+='<div class="box"><div class="lab" style="margin:0 0 6px">Drying on the bed</div><div style="font-weight:700">'+esc(bdy.mat||'Filament')+' · '+Math.floor(bdy.left/60)+' h '+(bdy.left%60)+' min left</div><div class="sub" style="margin-top:4px">Bed '+bdy.bed+'° · chamber '+bdy.chamber+'°. Add time or stop it on Presets &amp; night mode.</div></div>';
  var hev=p.health;
  if(hev){var hd=new Date((hev.t||0)*1000);h+='<div class="box"><div class="lab" style="margin:0 0 6px">Printer health · last 7 days</div><div style="white-space:pre-line;font-size:13px;line-height:1.5">'+esc(hev.msg||'')+'</div><div class="sub" style="margin-top:6px">Weekly report from the printer, '+hd.toLocaleDateString()+'. More on the printer: Care &gt; Health.</div></div>';}
  var cl=p.clients||{},app=cl.app&&(Date.now()/1000-cl.app.t)<150;
@@ -1417,7 +1533,7 @@ function pStart(){var d=busy(),h=head('Before print','Printer defaults for every
  h+=row('Faster print start','Quicker heating and homing, and no nozzle wipe when nothing was loaded. Off = factory timings.',sw(fs,'data-var="warrig_faststart" data-val="'+(fs?0:1)+'"'));
  h+=row('Preheat early','Heats the bed while the Start print page is open on the screen',swVar('warrig_preheat'));
  h+=row('Heat soak',mac()&&mac()<44?'Needs the newest WarRig print macros':'Waits with a hot chamber before probing - only prints that heat the chamber (ABS, ASA, PC, PA). Off = prints as soon as it is hot (stock).',segVar('warrig_soak',[[0,'Off'],[5,'5 min'],[10,'10'],[15,'15'],[20,'20'],[30,'30']]));
- h+='</div></div><div class="cola">'+legend();
+ h+='</div></div><div class="cola">'+legend()+meshBox();
  h+='<div class="box"><div class="h" style="font-size:17px">Plate Z offsets'+TP+'</div><div class="sub" style="margin:2px 0 6px">Added to the saved Z offset for that plate, in mm.</div>';
  ['smooth','textured','cool'].forEach(function(k){var v=Number(V('warrig_pz_'+k)||0);h+='<div class="kv" style="align-items:center"><span style="text-transform:capitalize">'+k+'</span><input class="n" type="number" step="0.005" min="-0.5" max="0.5" value="'+v.toFixed(3)+'" data-pz="'+k+'"></div><div class="kv" style="align-items:center"><span class="sub">First layer bed</span>'+segVar('warrig_fl_'+k,[[0,'+0'],[5,'+5 °C'],[10,'+10 °C']])+'</div>';});
  h+='</div><button class="btn" data-act="stock"'+(d?' disabled':'')+'>Turn everything off (like stock)</button>';
@@ -1457,7 +1573,8 @@ function pAir(){var f=P().fans||{},st=P().status||{},m=Number(C('air_mode',0)),o
 function pBox(){var b=P().box||{},h=head('Filament &amp; BOX','Live from the printer');
  h+='<div class="cols"><div class="colm">'+boxChips();
  if(mac()>=60){var xe=extSlot(),xt=String(((xe.s||{}).type)||'').toUpperCase(),xsoft=xt.indexOf('TPU')>=0,xtemp=xsoft?225:xt.indexOf('PETG')>=0?240:(xt.indexOf('ABS')>=0||xt.indexOf('ASA')>=0)?250:220,xbusy=busy();
-  h+='<div class="box"><div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><div class="h" style="font-size:18px">External spool</div><div class="sub" style="margin-top:2px">Pull back: heats to '+xtemp+'°C and pulls the filament 100 mm back out of the extruder gears, no cut'+(xsoft?', slowly for TPU':'')+'. Then pull it out of the top by hand. Also for a cold pull.</div></div><button class="btn" data-act="extretract" data-temp="'+xtemp+'" data-soft="'+(xsoft?1:0)+'"'+(xbusy?' disabled':'')+'>Pull back</button></div></div>';}
+  h+='<div class="box"><div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><div class="h" style="font-size:18px">External spool</div><div class="sub" style="margin-top:2px">Feed &amp; flush: push the filament into the head first, it feeds and flushes at the chute. Pull back: heats to '+xtemp+'°C and pulls the filament 100 mm back out of the extruder gears, no cut'+(xsoft?', slowly for TPU':'')+'. Then pull it out of the top by hand. Also for a cold pull.</div></div><div style="display:flex;flex-direction:column;gap:6px"><button class="btn" data-act="extfeed" data-temp="'+xtemp+'" data-soft="'+(xsoft?1:0)+'"'+(xbusy?' disabled':'')+'>Feed &amp; flush</button><button class="btn" data-act="extretract" data-temp="'+xtemp+'" data-soft="'+(xsoft?1:0)+'"'+(xbusy?' disabled':'')+'>Pull back</button></div></div></div>';}
+ if(mac()>=65){var esl=((P().box||{}).slots||[]).filter(function(s){return s.slot<16&&s.state>=1;});if(esl.length)h+='<div class="box"><div class="h" style="font-size:18px">Eject a slot</div><div class="sub" style="margin:2px 0 8px">Winds the filament back into the box and clears the slot (colour, material, weight), ready for a new spool.</div><div style="display:flex;gap:6px;flex-wrap:wrap">'+esl.map(function(s){return '<button class="btn" data-eject="'+s.slot+'"'+(busy()?' disabled':'')+'><span style="display:inline-block;width:10px;height:10px;border-radius:5px;background:'+esc(s.color||'#888')+';margin-right:6px"></span>S'+(s.slot+1)+'</button>';}).join('')+'</div></div>';}
  var f=S.plugin.filaments||[],sl=(b.slots||[]).filter(function(s){return s.slot<16||(s.slot===16&&s.material);});
  h+='<div class="box"><div class="h" style="font-size:18px">Match to Orca filaments</div><div class="sub" style="margin:2px 0 8px">Pick the filaments in Prepare. The slot for each colour can be sent with the print from the WarRig panel.</div><table><tr><th>Orca filament</th><th>Best BOX match</th><th>Status</th></tr>';
  f.forEach(function(x,i){var best=null;sl.forEach(function(s){if(s.state<1&&s.slot!==16)return;var st=String(s.type||s.material||'').toUpperCase(),sm=st&&String(x.type||'').toUpperCase()===st;var sc=(s.color||'').toUpperCase()===(x.color||'').toUpperCase();var score=(sm?2:0)+(sc?1:0);if(score&&(!best||score>best.score))best={s:s,score:score};});
@@ -1478,14 +1595,13 @@ function pPresets(){var h=head('Presets &amp; night mode','Shared with the print
  h+=row('Lights off','',swConf('nm_lights',1),'');
  h+=row('Screen brightness','%','<input class="n" type="number" min="5" max="100" value="'+esc(C('nm_bri',20))+'" data-confnum="nm_bri">','');
  h+=row('Beeps stay on','',swConf('nm_beep',1),'');
- h+='</div></div><div class="cola">'+legend()+'<div class="box sub">Temperatures are held to the printer\'s own limits. If the printer has to lower one, it changes here too.</div></div></div>';return h;}
+ h+='</div></div><div class="cola">'+legend()+bedDryBox()+'<div class="box sub">Temperatures are held to the printer\'s own limits. If the printer has to lower one, it changes here too.</div></div></div>';return h;}
 function pSystem(){var d=busy(),h=head('System','Changed only while the printer is idle. Off = like stock.');
  h+='<div class="cols"><div class="colm"><div class="lab">Tweaks</div><div class="card">';
  h+=row('Small system log','Caps the log at 50 MB (stock 500 MB). Older log entries are deleted. On by default.',swConf('tw_log',build()>=59?1:0,d));
  h+=row('Wi-Fi always awake','Wi-Fi power save off. On by default.',swConf('tw_wifi',build()>=59?1:0,d));
  h+=row('Klipper priority','Klipper runs ahead of the other programs',swConf('tw_klip',0,d));
  if(build()>=116){var bf=Number(C('tw_fan',0));bf=bf<=0?0:bf===1?40:bf<=30?25:bf<=50?40:60;h+=row('Board fan',(build()>=121?'Stock: full speed whenever the Z motors are on, so always. Quiet: full when printing, heating or the extruder motor is on; when idle it speeds up if the printer gets warm (from 50°C, full at 65°C). It never stops. Switching between Stock and a level restarts Klipper (about 30 s) and asks first; another level needs no restart.':build()>=119?'Stock: full speed whenever the Z motors are on, so always. Quiet: full when printing, heating or the extruder motor is on; when idle it speeds up if the printer gets warm (from 50°C, full at 65°C). It never stops. Restarts Klipper (about 30 s), asks first.':'Stock: full speed whenever the Z motors are on, so always. Quiet: lower when idle, full when the nozzle, bed or chamber heats or the extruder runs. Restarts Klipper (about 30 s), asks first.'),'<div class="seg">'+[[0,'Stock'],[25,'25%'],[40,'40%'],[60,'60%']].map(function(o){return '<button class="'+(bf===o[0]?'on':'')+'" data-boardfan="'+o[0]+'"'+(d?' disabled':'')+'>'+o[1]+'</button>';}).join('')+'</div>');}
- h+=row('Motor tuning (TMC)','X and Y drivers, restarts Klipper (about 30 s)',swConf('tw_tmc',0,d));
  h+=row("Maker's cloud link off",build()&&build()<58?'Needs a newer WarRig on the printer':'Stops the maker\'s own remote link. WarRig Companion, the slicer and Tailscale keep working.',swConf('tw_tun',0,d||(build()&&build()<58)));
  h+='</div><div class="lab">Printer sounds</div><div class="card">';
  var ns=mac()&&mac()<42;
@@ -1497,8 +1613,46 @@ function pSystem(){var d=busy(),h=head('System','Changed only while the printer 
  h+=row('Back up after changes','Config backup on the printer',swConf('bk_auto',0));
  h+=row('Copy backups to USB','',swConf('bk_usb',0));
  h+=row('Screen brightness','Applied at the next printer start','<input class="n" type="number" min="5" max="100" value="'+esc(C('brightness',100))+'" data-confnum="brightness">');
- h+='</div></div><div class="cola">'+legend()+'<div class="box sub">'+(d?'<b style="color:var(--tt)">A print is running, so these are locked.</b> ':'')+'The printer won\'t change these while printing and switches them back.</div></div></div>';return h;}
+ h+='</div></div><div class="cola">'+legend()+tuneBox()+maintBox(true)+'<div class="box sub">'+(d?'<b style="color:var(--tt)">A print is running, so these are locked.</b> ':'')+'The printer won\'t change these while printing and switches them back.</div></div></div>';return h;}
 function codeBox(){return '<span style="display:flex;gap:6px;flex-wrap:wrap"><input class="tx" id="acode" value="" placeholder="WR-4TC7" style="width:110px;text-transform:uppercase"><button class="btn p" data-act="paircode">Enter</button></span>';}
+var BDRY=[['PLA',70,55],['PETG',90,60],['ABS',90,60],['ASA',90,60],['TPU',90,60],['PA',90,60],['PA-CF',90,60],['PAHT-CF',90,60],['PC',90,60],['PET-CF',90,60],['PLA-CF',70,55],['PPS',90,60]],bdSel=0,bdHours=12;
+function bedDryBox(){var bd=((S.printer.status||{}).bed_dry),d=busy(),h='<div class="box"><div class="h" style="font-size:17px">Dry on the bed'+TP+'</div>';
+ if(bd){var pct=Math.max(0,Math.min(100,Math.round(100*(bd.total-bd.left)/Math.max(1,bd.total))));
+  return h+'<div style="font-weight:700;margin-top:6px">'+esc(bd.mat||'Filament')+' · '+Math.floor(bd.left/60)+' h '+(bd.left%60)+' min left</div><div class="sub">Bed '+bd.bed+'° · chamber '+bd.chamber+'°</div><div style="height:6px;border-radius:3px;background:var(--line);margin:8px 0"><div style="width:'+pct+'%;height:100%;border-radius:3px;background:var(--tt)"></div></div><div style="display:flex;gap:8px"><button class="btn" data-act="bdadd">Add 1 hour</button><button class="btn" data-act="bdstop">Stop</button></div></div>';}
+ var p0=BDRY[bdSel];h+='<div class="sub" style="margin:2px 0 8px">For spools that don\'t fit the BOX dryer: the spool sits on the bed with the door closed. Temperatures as the printer screen uses them.</div>';
+ h+='<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">'+BDRY.map(function(m,i){return '<button class="btn'+(i===bdSel?' p':'')+'" style="padding:6px 10px;min-height:0" data-bdmat="'+i+'">'+m[0]+'</button>';}).join('')+'</div>';
+ h+='<div class="kv"><span>Bed · chamber</span><b>'+p0[1]+'° · '+p0[2]+'°</b></div><div class="kv" style="align-items:center"><span>Hours</span><input class="n" type="number" min="1" max="24" value="'+bdHours+'" id="bdhours"></div>';
+ return h+'<button class="btn p" data-act="bdstart" style="margin-top:8px"'+(d?' disabled':'')+'>Start drying</button>'+(d?'<div class="sub">Not while printing.</div>':'')+'</div>';}
+function X(){return (S.printer&&S.printer.extras)||{};}
+function meshBox(){var mm=X().mesh;if(!mm||!mm.m)return '';var a=mm.m,lo=1e9,hi=-1e9;a.forEach(function(r){r.forEach(function(v){lo=Math.min(lo,v);hi=Math.max(hi,v);});});
+ var span=Math.max(0.02,hi-lo),col=function(v){var t=(v-lo)/span,r,g,b;if(t<0.5){var k=t*2;r=Math.round(60+40*k);g=Math.round(120+90*k);b=Math.round(220-60*k);}else{var k2=(t-0.5)*2;r=Math.round(100+155*k2);g=Math.round(210-90*k2);b=Math.round(160-130*k2);}return 'rgb('+r+','+g+','+b+')';};
+ var cols=a[0].length,h='<div class="box"><div style="display:flex;align-items:baseline;gap:8px"><div class="h" style="font-size:17px;flex:1">Bed mesh'+TP+'</div><span class="sub">'+esc(mm.name||'')+'</span></div><div class="sub" style="margin:2px 0 8px">Saved mesh seen from above, front at the bottom. Range '+(hi-lo).toFixed(3)+' mm ('+lo.toFixed(3)+' to '+hi.toFixed(3)+').</div>'
+ +'<div style="display:grid;grid-template-columns:repeat('+cols+',minmax(0,1fr));gap:2px">';
+ for(var y=a.length-1;y>=0;y--)a[y].forEach(function(v){h+='<div title="'+v.toFixed(3)+' mm" style="background:'+col(v)+';border-radius:3px;aspect-ratio:1/1;display:flex;align-items:center;justify-content:center;font-size:'+(cols>8?8:10)+'px;font-weight:700;color:#0B0D10">'+(cols<=10?v.toFixed(2):'')+'</div>';});
+ return h+'</div><div class="sub" style="margin-top:6px">Blue = lower, orange = higher. A new mesh is made at the next print that probes.</div></div>';}
+var MT=[['xy','X/Y linear shafts','Clean (alcohol), light machine oil ~68 cSt',14,28],['z','Z lead screws','Clean (alcohol), NLGI 2 grease',30,90],['desic','Box desiccant','Check the colour, replace when used',28,42],['ptfe','Box PTFE tubes','Look for wear, kinks and debris',30,30],['shaft','Box support shafts','Remove dust, check they turn freely',30,30],['fans','Fans','Compressed air, printer off, hold the blades',30,30]];
+function maint(){var c=S.printer.conf||{},today=Math.floor(Date.now()/86400000),out=[];MT.forEach(function(m){if(Number(c['mt_'+m[0]+'_off']||0))return;var d=Number(c['mt_'+m[0]+'_d']||0);if(!d||d>today)return;var iv=Number(c['mt_'+m[0]+'_i']||0),from=iv>0?iv:m[3],to=Math.max(m[4],from),age=today-d;out.push({name:m[1],use:m[2],age:age,from:from,to:to,st:age>to?2:age>=from?1:0});});return out;}
+function maintBox(all){var l=maint();if(!l.length)return all?'<div class="box sub">No maintenance reminders from the printer yet.</div>':'';var due=l.filter(function(x){return x.st>0;});if(!all&&!due.length)return '';
+ var h='<div class="box"><div class="lab" style="margin:0 0 6px">Maintenance'+(due.length?' · '+due.length+' due':'')+'</div>';
+ (all?l:due).forEach(function(x){h+='<div class="kv" style="align-items:center"><span><b>'+esc(x.name)+'</b><br><span class="sub">'+esc(x.use)+'</span></span><b style="color:'+(x.st===2?'var(--bad)':x.st===1?'var(--warn)':'var(--ok)')+'">'+(x.st===2?'Overdue · ':x.st===1?'Due · ':'')+x.age+' d ago</b></div>';});
+ return h+'<div class="sub" style="margin-top:6px">Mark a job done on the printer: Care &gt; Maintenance.</div></div>';}
+function tuneBox(){var x=X(),ph=x.phase,ho=x.homing,sh=(S.printer.shaper||{}),h='<div class="box"><div class="h" style="font-size:17px">Tuning results'+TP+'</div><div class="sub" style="margin:2px 0 6px">Run on the printer: Toolbox &gt; Tuning. Shown here only.</div>';
+ if(ph)h+='<div class="kv"><span>Phase correction</span><b>'+(Number(ph.on)?'On':'Off')+(Number(ph.prof)?' · '+(Number(ph.mx)>=0?'X '+ph.mx+'% ':'')+(Number(ph.my)>=0?'Y '+ph.my+'% ':'')+'smoother':' · not calibrated')+'</b></div>';
+ var sx=(sh.x||[]),sy=(sh.y||[]);if(sx[0]||sy[0])h+='<div class="kv"><span>Input shaper</span><b>X '+esc(sx[0]||'-')+' '+(Number(sx[1])||0).toFixed(1)+' Hz · Y '+esc(sy[0]||'-')+' '+(Number(sy[1])||0).toFixed(1)+' Hz</b></div>';
+ if(x.shaper_test&&x.shaper_test.state==='busy')h+='<div class="kv"><span>Input shaper test</span><b style="color:var(--warn)">Measuring…</b></div>';
+ if(ho&&Number(ho.have))h+='<div class="kv"><span>Homing sensitivity</span><b>X '+ho.ax+' · Y '+ho.ay+((ho.ax!==ho.sx||ho.ay!==ho.sy)?' (stock '+ho.sx+' / '+ho.sy+')':' (stock)')+'</b></div>';
+ if(!ph&&!(sx[0]||sy[0])&&!(ho&&Number(ho.have)))h+='<div class="sub">Nothing measured yet.</div>';
+ return h+'</div>';}
+function pHistory(){var x=X(),t=x.totals,l=x.history,h=head('History','Recent prints from the printer');
+ var hm=function(s){s=Number(s)||0;var hh=Math.floor(s/3600),mm=Math.round((s%3600)/60);return (hh?hh+' h ':'')+mm+' min';};
+ if(!l)return h+'<div class="box sub">Reading the printer\'s history…</div>';
+ h+='<div class="cols"><div class="colm"><div class="card">';
+ if(!l.length)h+='<div class="sub" style="padding:10px">No prints yet.</div>';
+ l.forEach(function(j){var ok=j.status==='completed',c=ok?'var(--ok)':(j.status==='in_progress'?'var(--tt)':'var(--warn)'),lab={completed:'Done',cancelled:'Stopped',error:'Error',klippy_shutdown:'Printer stopped',klippy_disconnect:'Printer stopped',in_progress:'Printing',server_exit:'Stopped'}[j.status]||j.status;
+  h+='<div class="kv" style="align-items:center;gap:10px"><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(j.file)+'<br><span class="sub">'+(j.start?new Date(j.start*1000).toLocaleString():'')+' · '+hm(j.dur)+(j.fil?' · '+j.fil+' m':'')+'</span></span><b style="color:'+c+'">'+esc(lab)+'</b></div>';});
+ h+='</div></div><div class="cola">';
+ if(t)h+='<div class="box"><div class="lab" style="margin:0 0 6px">All prints</div><div class="kv"><span>Prints</span><b>'+t.jobs+'</b></div><div class="kv"><span>Print time</span><b>'+hm(t.time)+'</b></div><div class="kv"><span>Filament</span><b>'+t.fil+' m</b></div></div>';
+ return h+maintBox(true)+'</div></div>';}
 function pSettings(){var pl=S.plugin,h=head('Plugin settings','');
  h+='<div class="cols"><div class="colm"><div class="lab">Printer</div><div class="card">';
  h+=row('Printer address','Moonraker on your home network, or a WarRig Link','<span style="display:flex;gap:6px;flex-wrap:wrap"><input class="tx" id="host" value="'+esc(pl.host_text||'')+'" placeholder="192.168.0.66"><button class="btn" data-act="orcahost">Use Orca\'s</button><button class="btn p" data-act="savehost">Save</button></span>','');
@@ -1529,7 +1683,7 @@ function pNotWarrig(){var p=P(),e=p.ok===false;if(e&&p.stop)return pStopped(p);
  return '<div class="center"><div class="box" style="width:540px;padding:26px;display:flex;flex-direction:column;gap:12px"><div class="h" style="font-size:28px">'+(S.plugin.host?(e?'Can\'t reach the printer':p.stock_screen?'The printer is on the stock screen':'This printer isn\'t running WarRig'):'Welcome to WarRig')+'</div><div style="color:var(--t2)">'+(S.plugin.host?(e?esc(p.error||'')+' WarRig options are locked and your G-code is left as Orca makes it.':(p.stock_screen?'WarRig is switched off on the printer, so WarRig options are locked and your G-code is sent exactly as OrcaSlicer makes it. Switch WarRig back on at the printer to unlock them (it can take up to 3 minutes to show here).':'WarRig options stay locked, and your G-code is sent exactly as OrcaSlicer makes it.')):'Type your printer\'s address (on the printer: Settings &gt; Network) and press Save, then restart OrcaSlicer once. Or add it in OrcaSlicer (Wi-Fi icon next to the printer, Octo/Klipper) and restart: the plugin finds it there.')+'</div>'+
  (S.plugin.host?'<div class="chk">'+(e?'✗':'✓')+' Printer at '+esc(S.plugin.host_text)+'</div><div class="chk">'+(e?'–':'✓')+' Moonraker answering</div><div class="chk">'+(e?'–':'✗')+(p.stock_screen?' WarRig screen running (stock screen is on)':' WarRig on the printer')+'</div>':'')+
  '<div style="display:flex;gap:8px;flex-wrap:wrap"><input class="tx" id="host" value="'+esc(S.plugin.host_text||'')+'" placeholder="192.168.0.66 or warrig://link…"><button class="btn" data-act="orcahost">Use Orca\'s</button><button class="btn p" data-act="savehost">Save</button><button class="btn" data-act="poll">Check again</button></div>'+(S.plugin.restart?'<div class="pill warn">Restart OrcaSlicer once so the plugin may reach this address.</div>':'')+(p.auth?'<div style="color:var(--t2)">Access code (printer: Settings &gt; Network)</div>'+codeBox():'')+'</div></div>';}
-var PAGES={overview:pOverview,start:pStart,during:pDuring,after:pAfter,box:pBox,presets:pPresets,system:pSystem,air:pAir,settings:pSettings};
+var PAGES={overview:pOverview,start:pStart,during:pDuring,after:pAfter,box:pBox,presets:pPresets,system:pSystem,air:pAir,history:pHistory,settings:pSettings};
 var lastErr="";function jserr(e){var t=String(e&&e.stack||e);if(t===lastErr)return;lastErr=t;try{send({cmd:"jserr",msg:t});}catch(x){}}
 window.addEventListener("error",function(ev){jserr(ev.error||ev.message);});
 function render(){try{render0();}catch(e){jserr(e);}}
@@ -1555,6 +1709,8 @@ document.addEventListener('click',function(e){var b=e.target.closest('button,[da
  var bfn=b.getAttribute('data-boardfan');if(bfn!==null){var bv=Number(bfn),bc=Number(C('tw_fan',0));if(bv===bc)return;
   if(build()>=121&&bc>0&&bv>0){send({cmd:'set_conf',key:'tw_fan',value:bv});return;}   // (build 121) another level: no restart
   ask('Save the board fan setting?',build()>=121?'Klipper restarts to switch the board fan control on or off (about 30 seconds) - the BOX checks its slots again, like after any restart. Changing the level later needs no restart. If Klipper does not come back, the setting goes back at once.':'Klipper reads it only when it starts, so it restarts (about 30 seconds). If it does not come back, the setting goes back at once.',function(){send({cmd:'set_conf',key:'tw_fan',value:bv});},'Save');return;}
+ var bdm=b.getAttribute('data-bdmat');if(bdm!==null){var hi2=document.getElementById('bdhours');if(hi2)bdHours=Math.max(1,Math.min(24,Number(hi2.value)||12));bdSel=Number(bdm);render();return;}
+ var ejs=b.getAttribute('data-eject');if(ejs!==null){var en=Number(ejs);ask('Eject S'+(en+1)+'?','The filament winds back into the box and the slot is cleared, ready for a new spool.',function(){send({cmd:'eject_slot',slot:en});},'Eject');return;}
  var skn=b.getAttribute('data-skipobj');if(skn!==null){ask('Skip '+b.getAttribute('data-num')+' · '+skn+'?','The other objects carry on. Can\'t be undone for this print.',function(){send({cmd:'skip_obj',name:skn});},'Skip');return;}
  var osn=b.getAttribute('data-objspeed');if(osn!==null){send({cmd:'obj_speed',name:osn,pct:Number(b.getAttribute('data-val'))});return;}
  var c=b.getAttribute('data-conf');if(c!==null){var cv=Number(b.getAttribute('data-val'));if(c==='tw_log'&&cv===1){ask('Small system log','Older log entries on the printer are deleted. Turn it on?',function(){send({cmd:'set_conf',key:c,value:cv});},'Turn on');return;}if(c==='tw_moves'){ask(cv===1?'Faster probing moves?':'Faster probing moves off?',cv===1?'The head moves between the probe points at 250 mm/s (stock 100), Z tilt at 300 mm/s (stock 150), and Z homing backs off 5 mm before its second touch (stock 10). Klipper restarts (about 30 seconds); if it does not come back the change is undone.':'Bed mesh and Z tilt travel go back to the stock speeds. Klipper restarts (about 30 seconds).',function(){send({cmd:'set_conf',key:c,value:cv});},cv===1?'Switch on':'Switch off');return;}send({cmd:'set_conf',key:c,value:cv});return;}
@@ -1567,6 +1723,10 @@ document.addEventListener('click',function(e){var b=e.target.closest('button,[da
  if(a==='update_now'){ask('Update the WarRig plugin?','It downloads the new version from GitHub, checks it and keeps your settings. It starts the next time you open OrcaSlicer.',function(){send({cmd:'update_now'});},'Update');return;}
  if(a==='savehost'){send({cmd:'save_host',host:document.getElementById('host').value});return;}
  if(a==='fwrestart'){ask('Restart the printer?','Klipper starts again (about a minute). Nothing is printed; Resume is offered on the printer screen when a print was running.',function(){send({cmd:'fw_restart'});},'Restart');return;}
+ if(a==='extfeed'){var ft=Number(b.getAttribute('data-temp')),fs2=Number(b.getAttribute('data-soft'));ask('Feed and flush the external spool?','The head goes to the chute and heats to '+ft+'°C, then 80 mm is fed and flushed and it cools down. Push the filament into the head first.',function(){send({cmd:'ext_feed',temp:ft,soft:fs2});},'Feed');return;}
+ if(a==='bdstart'){var hrs=Math.max(1,Math.min(24,Number((document.getElementById('bdhours')||{}).value)||12)),m0=BDRY[bdSel];bdHours=hrs;ask('Dry '+m0[0]+' on the bed?','Bed '+m0[1]+'°, chamber '+m0[2]+'° for '+hrs+' h. Put the spool on the bed and close the door.',function(){send({cmd:'bed_dry',mat:m0[0],bed:m0[1],chamber:m0[2],hours:hrs});},'Start');return;}
+ if(a==='bdadd'){send({cmd:'bed_dry_add'});return;}
+ if(a==='bdstop'){ask('Stop drying?','The bed and chamber heaters go off.',function(){send({cmd:'bed_dry_stop'});},'Stop');return;}
  if(a==='extretract'){var xt2=Number(b.getAttribute('data-temp')),xs2=Number(b.getAttribute('data-soft'));ask('Pull back the external spool?','The nozzle heats to '+xt2+'°C, then the filament is pulled 100 mm back out of the gears. Pull it out of the top by hand when the printer says so.',function(){send({cmd:'ext_retract',temp:xt2,soft:xs2});},'Pull back');return;}
  if(a==='paircode'){send({cmd:'pair_code',code:document.getElementById('acode').value,orca:1});return;}
  if(a==='savekey'){send({cmd:'save_key',key:document.getElementById('apikey').value});return;}
@@ -1946,6 +2106,15 @@ class Runtime:
                             snap["swap"] = r.swap_state()
                         except LinkError:
                             pass
+                    # bed mesh, tuning results and print history: about once a minute (a new rig reads at once)
+                    if snap.get("ok") is not False and (time.time() - getattr(self, "_extras_t", 0) > 60 or
+                                                        getattr(self, "_extras_rig", None) is not r):
+                        try:
+                            self._extras = r.extras()
+                            self._extras_t, self._extras_rig = time.time(), r
+                        except Exception:
+                            pass
+                    snap["extras"] = getattr(self, "_extras", {}) if getattr(self, "_extras_rig", None) is r else {}
                     self._cache(snap)
                     if snap.get("warrig"):
                         self.last = snap
@@ -2216,6 +2385,29 @@ class Runtime:
                 r.firmware_restart()
                 self._wake.set()
                 return self._done("Restarting the printer. It takes about a minute.")
+            if cmd == "ext_feed":
+                t = self._need(r).ext_feed(msg.get("temp", 220), bool(msg.get("soft")))
+                return self._done("Heating to %d°C at the chute, then 80 mm is fed and flushed and it cools down." % t)
+            if cmd == "eject_slot":
+                n = self._need(r).eject_slot(msg.get("slot"))
+                self._wake.set()
+                return self._done("Ejecting S%d: the filament winds back into the box and the slot is cleared." % (n + 1))
+            if cmd == "bed_dry":
+                h = self._need(r).bed_dry(msg.get("mat"), msg.get("bed"), msg.get("chamber"), msg.get("hours"))
+                self._wake.set()
+                return self._done("Drying on the bed for %d h. Put the spool on the bed and close the door." % h)
+            if cmd == "bed_dry_add":
+                self._need(r).bed_dry_add()
+                self._wake.set()
+                return self._done("Added 1 hour.")
+            if cmd == "bed_dry_stop":
+                self._need(r).bed_dry_stop()
+                self._wake.set()
+                return self._done("Bed drying stopped - heaters off.")
+            if cmd == "refresh_extras":
+                self._extras_t = 0
+                self._wake.set()
+                return self._done("")
             if cmd == "ext_retract":
                 t = self._need(r).ext_retract(msg.get("temp", 220), bool(msg.get("soft")))
                 return self._done("Heating to %d°C, then the filament is pulled back out of the gears. Pull it out "

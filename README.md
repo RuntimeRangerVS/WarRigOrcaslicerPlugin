@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/RuntimeRangerVS/WarRig-Orcaslicer-Plugin/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/RuntimeRangerVS/WarRig-Orcaslicer-Plugin?label=download&color=ff7a12"></a>
-  <img alt="Plugin" src="https://img.shields.io/badge/plugin-1.5.9-ff7a12">
+  <img alt="Plugin" src="https://img.shields.io/badge/plugin-1.7.1-ff7a12">
   <img alt="Printer" src="https://img.shields.io/badge/printer-QIDI%20Q2-ff7a12">
   <img alt="OrcaSlicer" src="https://img.shields.io/badge/OrcaSlicer-2.5%20or%20newer-555">
   <img alt="WarRig" src="https://img.shields.io/badge/WarRig-V1.3-555">
@@ -32,7 +32,7 @@ left exactly as OrcaSlicer makes it.
 
 ## Contents
 
-- [What's new in 1.5.9](#whats-new-in-159)
+- [What's new in 1.7.1](#whats-new-in-171)
 - [Install](#install)
 - [Connect to your printer](#connect-to-your-printer)
 - [Set up OrcaSlicer](#set-up-orcaslicer)
@@ -48,20 +48,29 @@ left exactly as OrcaSlicer makes it.
 
 ---
 
-## What's new in 1.5.9
+## What's new in 1.7.1
 
-- **Polar cooler for this print** - the WarRig panel in Prepare has Polar cooler: Printer / On / Off. On or Off goes
-  into the file for that print only; Printer keeps the printer's own setting, which the panel now shows. Needs the
-  newest WarRig.
+- **Bed mesh map** - Before print shows the saved bed mesh as a coloured grid with the height of each point.
+- **Tuning results** - System shows phase correction, the saved input shaper and homing sensitivity against stock.
+- **Maintenance** - what's due and overdue (X/Y shafts, Z screws, BOX desiccant, PTFE tubes, support shafts, fans),
+  with a card on Overview when something needs doing.
+- **History** - a new page with the last prints and totals for prints, print time and filament.
+- **Feed & flush** for the EXT spool, next to Pull back.
+- **Eject a slot** - winds the filament back into the BOX and clears the slot for a new spool.
+- **Dry on the bed** - Presets & night mode can start, extend and stop filament drying on the bed, with the printer's
+  own temperatures for each material.
+- **Motor tuning removed** - WarRig's input shaper fix and phase correction replace it.
+
+All of these need the newest WarRig.
 
 ---
 
 ## Install
 
-Plugin 1.5.9 is made for the newest WarRig. You need a QIDI Q2 running WarRig,
+Plugin 1.7.1 is made for the newest WarRig. You need a QIDI Q2 running WarRig,
 OrcaSlicer 2.5 or newer, and the printer and PC on the same home network.
 
-1. Download **WarRig_OrcaPlugin.zip** (plugin 1.5.9) from the
+1. Download **WarRig_OrcaPlugin.zip** (plugin 1.7.1) from the
    [latest release](https://github.com/RuntimeRangerVS/WarRig-Orcaslicer-Plugin/releases/latest)
    (or [download/WarRig_OrcaPlugin.zip](download/WarRig_OrcaPlugin.zip)).
 2. In OrcaSlicer open **Plugins** > **Install local plugin** and pick the zip - or close OrcaSlicer and unzip it so
@@ -121,8 +130,8 @@ cooling** wait and heat soak.
 
 Setup (A, B, C or your own) and start mode as picked on the printer, build plate, bed mesh (Stock / Area only / Whole
 bed), reuse bed mesh (No / If same / Always), Z tilt (Every print / Before nozzle clean / Skip), faster probing moves,
-**keep filament in head**, faster print start, preheat early, heat soak, and the Z offset and first-layer bed boost for
-each plate.
+**keep filament in head**, faster print start, preheat early, heat soak, the Z offset and first-layer bed boost for each plate, and a
+**bed mesh map** of the saved mesh.
 
 <p align="center"><img src="docs/images/print_start.png" alt="Before print" width="100%"></p>
 
@@ -139,12 +148,16 @@ correction, timelapse, chamber pre-heat and the saved input shaper result.
 <td width="50%"><b>Air system</b> - Auto, Cooling, Heating and Off like Control > Air system on the screen, with every fan's live speed (board fan included), the polar cooler and the chamber.<br><img src="docs/images/air_system.png" alt="Air system"></td>
 </tr>
 <tr>
-<td><b>Filament & BOX</b> - the slots and the EXT spool with filament names and grams left, pull back for the EXT spool, drying, which slot matches each Orca filament, spool weight and Spoolman.<br><img src="docs/images/filament_box.png" alt="Filament and BOX"></td>
-<td><b>Presets & night mode</b> - the four preheat presets and night mode, held to the printer's own limits.<br><img src="docs/images/presets_night.png" alt="Presets and night mode"></td>
+<td><b>Filament & BOX</b> - the slots and the EXT spool with filament names and grams left, feed and pull back for the EXT spool, eject a slot, drying, which slot matches each Orca filament, spool weight and Spoolman.<br><img src="docs/images/filament_box.png" alt="Filament and BOX"></td>
+<td><b>Presets & night mode</b> - the four preheat presets, night mode and <b>drying on the bed</b>, held to the printer's own limits.<br><img src="docs/images/presets_night.png" alt="Presets and night mode"></td>
 </tr>
 <tr>
-<td><b>System</b> - small system log, Wi-Fi awake, Klipper priority, <b>board fan</b>, motor tuning, cloud link, printer sounds and backups. Changed only while idle; anything that restarts Klipper asks first.<br><img src="docs/images/system.png" alt="System"></td>
+<td><b>System</b> - small system log, Wi-Fi awake, Klipper priority, <b>board fan</b>, cloud link, printer sounds and backups, plus <b>tuning results</b> and <b>maintenance</b>. Changed only while idle; anything that restarts Klipper asks first.<br><img src="docs/images/system.png" alt="System"></td>
 <td><b>Plugin settings</b> - printer address, access code, API key, Set up and its checks, notices and updates.<br><img src="docs/images/plugin_settings.png" alt="Plugin settings"></td>
+</tr>
+<tr>
+<td><b>History</b> - the last prints with how each ended, time and filament, totals for all prints, and maintenance.<br><img src="docs/images/history.png" alt="History"></td>
+<td></td>
 </tr>
 </table>
 
@@ -219,7 +232,7 @@ never waits for the network, and faster while it prints than when it is idle.
 - Nothing is written to a printer that isn't running WarRig, is on the stock screen, or runs a newer WarRig Link than
   the plugin knows.
 - System switches only change while the printer is idle. Anything that restarts Klipper (switching the board fan between
-  Stock and a level, motor tuning, faster probing moves) asks first, and "Small system log" asks before older log entries are deleted.
+  Stock and a level, faster probing moves) asks first, and "Small system log" asks before older log entries are deleted.
 - Restart the printer only works while the printer is stopped, and asks first.
 - Skip an object asks first and can't be undone for that print. Stop asks twice.
 - "Turn everything off (like stock)" is refused while printing.
