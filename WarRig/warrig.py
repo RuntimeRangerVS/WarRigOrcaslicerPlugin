@@ -5,7 +5,7 @@
 # name = "WarRig"
 # description = "WarRig Firmware Mod for the QIDI Q2: the printer's WarRig options in a WarRig tab, a WarRig panel in Prepare, with this print's choices written into the G-code when you slice, and a read-back of what the printer used."
 # author = "RuntimeRangerVS"
-# version = "1.7.1"
+# version = "1.7.2"
 # ///
 """WarRig for OrcaSlicer.
 
@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-PLUGIN_VERSION = "1.7.1"
+PLUGIN_VERSION = "1.7.2"
 LINK_APIS = (1, 2)               # WarRig Link contract versions this plugin knows
 CLIENT_NAME = "slicer"
 
@@ -58,6 +58,10 @@ VARS = {
     "warrig_spoolman":    {"default": 1, "values": (0, 1)},                      # use Spoolman when Moonraker has it
     "warrig_fwretract":   {"default": 0, "values": (0, 1), "macros": 33},
     "warrig_skew_on":     {"default": 0, "values": (0, 1), "macros": 33},
+    "warrig_anti_ooze":   {"default": 0, "values": (0, 1), "macros": 74},     # Anti-ooze start: wait at the prime line
+    "warrig_motion":      {"default": 0, "values": tuple(range(32)), "macros": 76},   # Filament & movement, five switches (bits)
+    "warrig_orca_slots":  {"default": 0, "values": (0, 1), "macros": 66},     # 1 = filament 1 = S1, 2 = S2 ... (WarRig profile)
+    "warrig_cz_on":       {"default": 0, "values": (0, 1), "macros": 66},     # Chamber Z: follows the chamber heat (needs a kept test)
     "warrig_plate_pick":  {"default": "auto", "values": ("auto", "smooth", "cool", "textured")},
     "warrig_pz_smooth":   {"default": 0.0, "range": (-0.5, 0.5)},
     "warrig_pz_cool":     {"default": 0.0, "range": (-0.5, 0.5)},
@@ -77,7 +81,7 @@ COMBINED = {
 }
 SPOOL_SLOTS = 17                # BOX S1..S16 and the external spool: warrig_spool_gN / warrig_spool_fullN
 # the switches a screen Start mode (Stock / Quick / Fastest) sets - changing one makes it Custom
-START_VARS = ("warrig_skip_mesh", "warrig_smart_mesh", "warrig_fastprobe", "warrig_skip_ztilt", "warrig_ztilt_mode",
+START_VARS = ("warrig_anti_ooze", "warrig_skip_mesh", "warrig_smart_mesh", "warrig_fastprobe", "warrig_skip_ztilt", "warrig_ztilt_mode",
               "warrig_keep_load", "warrig_fast", "warrig_skip_wipe")
 
 # warrig.settings conf keys the plugin may change (all integers).
@@ -91,14 +95,20 @@ CONF = {
     "beep": (0, 1),             # Stock beeps (homing, print end, cancel) - on by default
     "snd_done": (0, 1), "snd_runout": (0, 1), "snd_error": (0, 1),   # V1.0 printer sounds, off by default
     "air_mode": (0, 3),         # BUILD 58: 0 Auto, 1 Cooling, 2 Heating, 3 Off
-    "tw_fan": (0, 60),          # (build 116) board fan when idle: 0 stock, 25 / 40 / 60 % (full when heating or printing)
+    "tw_fan": (0, 60),
+    "tw_fluidd": (0, 1),        # (build 183) Fluidd box panel fix (beta)
+    "ca_min": (0, 20),          # (build 185) Clean air after hot prints: 0 / 5 / 10 / 15 / 20 min
+    "apo_on": (0, 1),           # Auto power off with a smart plug (the plug is set up on the screen)
+    "pr_on": (0, 1),            # Part ready alert (bed under 35 C)
+    "pm_pla": (50, 200), "pm_petg": (50, 200), "pm_abs": (50, 200), "pm_tpu": (50, 200), "pm_pa": (50, 200),
+    "pm_dl": (0, 1),            # Purge per material: % of today's flush, and dark to light +40 %          # (build 116) board fan when idle: 0 stock, 25 / 40 / 60 % (full when heating or printing)
 }
 for _n in range(4):
     CONF["pre%d_n" % _n] = (0, 350)
     CONF["pre%d_b" % _n] = (0, 120)
     CONF["pre%d_c" % _n] = (0, 65)
 # conf keys that change the printer's system: the screen applies them only while idle
-SYSTEM_CONF = ("tw_log", "tw_wifi", "tw_klip", "tw_tun", "tw_moves", "tw_fan")
+SYSTEM_CONF = ("tw_log", "tw_wifi", "tw_klip", "tw_tun", "tw_moves", "tw_fan", "tw_fluidd")
 # keys that only exist on newer screens (shown as "needs BUILD 58" when missing from conf)
 NEWER_CONF = {"timelapse": 58, "tw_tun": 58, "tw_moves": 62}
 
@@ -113,6 +123,7 @@ STATUS_OBJECTS = (
     "toolhead=axis_minimum,axis_maximum",
     "warrig_hook=bed_wait",
     "gcode_macro%20WARRIG_BED_DRY=left,total,mat,bed,chamber",
+    "gcode_macro%20_WR_PAUSE_AT=layers,done",
     "fan_generic%20cooling_fan=speed,rpm",
     "fan_generic%20auxiliary_cooling_fan=speed,rpm",
     "fan_generic%20chamber_circulation_fan=speed",
@@ -583,6 +594,8 @@ class WarRig:
             "bed_wait": int(_num((s.get("warrig_hook") or {}).get("bed_wait"), 0)),
             # drying filament on the bed (screen: Filament > Dry > On the bed)
             "bed_dry": WarRig._bed_dry(s),
+            # (print macros 66) Pause at layer: the layers still to come
+            "pause_at": WarRig._pause_at(s),
             "soak_total": int(_num((s.get("gcode_macro _WARRIG") or {}).get("soak_total"), 0)),
             # the plate from above (x0, y0, x1, y1), for the object map - Q2: 270 x 270
             "plate": WarRig._plate(s),
@@ -596,6 +609,12 @@ class WarRig:
             return None
         return {"left": left, "total": int(_num(m.get("total"), left)), "mat": str(m.get("mat") or ""),
                 "bed": int(_num(m.get("bed"), 0)), "chamber": int(_num(m.get("chamber"), 0))}
+
+    @staticmethod
+    def _pause_at(s):
+        m = s.get("gcode_macro _WR_PAUSE_AT") or {}
+        done = [x for x in str(m.get("done") or "").replace(" ", "").split(",") if x]
+        return [int(x) for x in str(m.get("layers") or "").replace(" ", "").split(",") if x.isdigit() and x not in done]
 
     @staticmethod
     def _plate(s):
@@ -677,10 +696,16 @@ class WarRig:
                 raise LinkError("Not a choice this option has.")
             if name == "warrig_skew_on" and v == 1 and not self.vars.get("warrig_skew_xy"):
                 raise LinkError("Measure the skew on the printer first: Toolbox > Tuning > Skew correction.")
+            if name in ("warrig_anti_ooze", "warrig_motion") and self.printing():
+                raise LinkError("Change this before printing.")
+            if name == "warrig_cz_on" and v == 1 and not _fnum(self.vars.get("warrig_cz_coef")):
+                raise LinkError("Run the Chamber Z test on the printer first: Toolbox > Tuning > Chamber Z.")
             if name == "warrig_quiet":
                 lines = ["WARRIG_QUIET ON=%d" % v]
             else:
                 lines = ["SAVE_VARIABLE VARIABLE=%s VALUE=%d" % (name, v)]
+            if name == "warrig_cz_on" and v == 0:
+                lines.append("_WR_CZ")
             # smart bed mesh and skip bed mesh can't both be on (same rule as the screen)
             if name == "warrig_skip_mesh" and v == 1 and _num(self.vars.get("warrig_smart_mesh")) == 1:
                 lines.append("SAVE_VARIABLE VARIABLE=warrig_smart_mesh VALUE=0")
@@ -728,11 +753,11 @@ class WarRig:
             raise LinkError("Wait until the print has finished.")
         a = ["SAVE_VARIABLE VARIABLE=%s VALUE=%d" % (k, 0 if k == "warrig_soft_cap" else VARS[k]["default"])
              for k in ("warrig_skip_mesh", "warrig_smart_mesh", "warrig_fastprobe", "warrig_skip_ztilt",
-                       "warrig_keep_load", "warrig_preheat", "warrig_fast", "warrig_chamber_pre",
+                       "warrig_keep_load", "warrig_preheat", "warrig_fast", "warrig_anti_ooze", "warrig_chamber_pre",
                        "warrig_after", "warrig_runout", "warrig_skip_wipe", "warrig_ztilt_mode", "warrig_start_mode", "warrig_soak",
                        "warrig_soft_cap", "warrig_fl_smooth", "warrig_fl_cool", "warrig_fl_textured")]
-        self.mr.gcode("\n".join(a[:7]))
-        self.mr.gcode("\n".join(a[7:]))
+        self.mr.gcode("\n".join(a[:8]))
+        self.mr.gcode("\n".join(a[8:]))
         if _num(self.vars.get("warrig_quiet")) >= 1:
             self.mr.gcode("WARRIG_QUIET ON=0")
         return True
@@ -979,6 +1004,17 @@ class WarRig:
     def bed_dry_stop(self):
         self._need_link()
         self.mr.gcode("WARRIG_BED_DRY_STOP", timeout=4)
+
+    def pause_at(self, layers):
+        """Pause at layer, like the screen (print macros 66): up to 5 layers; empty clears it."""
+        self._need_link()
+        if self.macros and self.macros < 66:
+            raise LinkError("Needs newer WarRig print macros. On the printer: Settings > Updates > Re-install print macros.")
+        out = sorted(set(int(x) for x in (layers or []) if 1 <= int(x) <= 9999))
+        if len(out) > 5:
+            raise LinkError("Up to 5 layers.")
+        self.mr.gcode("_WR_PAUSE_AT LAYERS=%s" % ",".join(str(x) for x in out), timeout=4)
+        return out
 
     def ext_retract(self, temp, soft):
         """Pulls the external spool's filament back out of the extruder gears, no cut (print macros 60, like the
@@ -1435,6 +1471,7 @@ function busy(){var st=(P().status||{}).state;return st==='printing'||st==='paus
 function sw(on,attrs,dis){return '<button class="sw'+(on?' on':'')+'" '+attrs+(dis?' disabled':'')+' aria-pressed="'+(on?'true':'false')+'"><i></i></button>';}
 function swVar(k,dis){return sw(Number(V(k))===1,'data-var="'+k+'" data-val="'+(Number(V(k))===1?0:1)+'"',dis);}
 function swConf(k,d,dis){var on=Number(C(k,d))===1;return sw(on,'data-conf="'+k+'" data-val="'+(on?0:1)+'"',dis);}
+function segConf(k,d,opts,dis){var cur=Number(C(k,d));return '<div class="seg">'+opts.map(function(o){return '<button class="'+(o[0]===cur?'on':'')+'" data-conf="'+k+'" data-val="'+o[0]+'"'+(dis?' disabled':'')+'>'+esc(o[1])+'</button>';}).join('')+'</div>';}
 var NEWER={timelapse:58,tw_tun:58,air_mode:58,tw_moves:62};
 function segVar(k,opts){var cur=String(V(k));return '<div class="seg">'+opts.map(function(o){return '<button class="'+(String(o[0])===cur?'on':'')+'" data-var="'+k+'" data-val="'+o[0]+'">'+esc(o[1])+'</button>';}).join('')+'</div>';}
 function segPick(k,cur,opts,dis){return '<div class="seg">'+opts.map(function(o){var off=dis&&dis.indexOf(o[0])>=0;return '<button class="'+(o[0]===cur?'on':'')+'" data-var="'+k+'" data-val="'+o[0]+'"'+(off?' disabled':'')+'>'+esc(o[1])+'</button>';}).join('')+'</div>';}
@@ -1445,8 +1482,8 @@ function head(t,s){return '<div class="title"><h1 class="h">'+t+'</h1><span clas
 function temp(l,a){if(!a)return '<div class="box"><div class="lab" style="margin:0">'+l+'</div><div class="big">–</div></div>';return '<div class="box"><div class="lab" style="margin:0">'+l+'</div><div class="big">'+a[0]+'°<small> / '+(a[1]||'off')+(a[1]?'°':'')+'</small></div></div>';}
 function mins(v){v=Number(v||0);var h=Math.floor(v/60),m=v%60;return (h<10?'0':'')+h+':'+(m<10?'0':'')+m;}
 function dur(s){s=Number(s||0);var h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?h+' h '+m+' min':m+' min';}
-var VARNAMES={warrig_fastprobe:['Bed mesh',{0:'Stock',1:'Area only',2:'Whole bed'}],warrig_skip_mesh:['Reuse bed mesh: Always'],warrig_smart_mesh:['Reuse bed mesh: If same'],warrig_skip_ztilt:['Z tilt: Skip'],warrig_keep_load:['Keep filament loaded'],warrig_preheat:['Preheat early'],warrig_fast:['Faster print start'],warrig_ztilt_mode:['Z tilt: Before nozzle clean'],warrig_soft_cap:['TPU speed',{0:'Off',50:'50%',70:'70%'}],warrig_soak:['Heat soak',{5:'5 min',10:'10 min',15:'15 min',20:'20 min',30:'30 min'}],warrig_fl_smooth:['First layer bed, smooth',{5:'+5 °C',10:'+10 °C'}],warrig_fl_cool:['First layer bed, cool',{5:'+5 °C',10:'+10 °C'}],warrig_fl_textured:['First layer bed, textured',{5:'+5 °C',10:'+10 °C'}],warrig_chamber_pre:['Chamber pre-heat'],warrig_after:['Leave filament in head',{1:'On',2:'Off'}],warrig_runout:['Runout sensor',{0:'Off',1:'On'}],warrig_quiet:['Quiet mode',{1:'70% speed',2:'Silent'}],warrig_fwretract:['Firmware retraction'],warrig_skew_on:['Skew correction'],warrig_plate_pick:['Build plate',{auto:'Auto',smooth:'Smooth',cool:'Cool',textured:'Textured'}]};
-var DEF={warrig_soak:0,warrig_fastprobe:0,warrig_skip_mesh:0,warrig_smart_mesh:0,warrig_skip_ztilt:0,warrig_keep_load:0,warrig_preheat:0,warrig_fast:0,warrig_skip_wipe:0,warrig_ztilt_mode:0,warrig_soft_cap:50,warrig_fl_smooth:0,warrig_fl_cool:0,warrig_fl_textured:0,warrig_chamber_pre:0,warrig_after:2,warrig_runout:1,warrig_quiet:0,warrig_fwretract:0,warrig_skew_on:0,warrig_plate_pick:'auto'};
+var VARNAMES={warrig_fastprobe:['Bed mesh',{0:'Stock',1:'Area only',2:'Whole bed'}],warrig_skip_mesh:['Reuse bed mesh: Always'],warrig_smart_mesh:['Reuse bed mesh: If same'],warrig_skip_ztilt:['Z tilt: Skip'],warrig_keep_load:['Keep filament loaded'],warrig_preheat:['Preheat early'],warrig_fast:['Faster print start'],warrig_ztilt_mode:['Z tilt: Before nozzle clean'],warrig_soft_cap:['TPU speed',{0:'Off',50:'50%',70:'70%'}],warrig_soak:['Heat soak',{5:'5 min',10:'10 min',15:'15 min',20:'20 min',30:'30 min'}],warrig_fl_smooth:['First layer bed, smooth',{5:'+5 °C',10:'+10 °C'}],warrig_fl_cool:['First layer bed, cool',{5:'+5 °C',10:'+10 °C'}],warrig_fl_textured:['First layer bed, textured',{5:'+5 °C',10:'+10 °C'}],warrig_chamber_pre:['Chamber pre-heat'],warrig_after:['Leave filament in head',{1:'On',2:'Off'}],warrig_runout:['Runout sensor',{0:'Off',1:'On'}],warrig_quiet:['Quiet mode',{1:'70% speed',2:'Silent'}],warrig_fwretract:['Firmware retraction'],warrig_skew_on:['Skew correction'],warrig_anti_ooze:['Anti-ooze start'],warrig_motion:['Filament & movement switches'],warrig_orca_slots:['Slicer slots',{1:'Filament N = Slot N'}],warrig_cz_on:['Chamber Z'],warrig_plate_pick:['Build plate',{auto:'Auto',smooth:'Smooth',cool:'Cool',textured:'Textured'}]};
+var DEF={warrig_soak:0,warrig_fastprobe:0,warrig_skip_mesh:0,warrig_smart_mesh:0,warrig_skip_ztilt:0,warrig_keep_load:0,warrig_preheat:0,warrig_fast:0,warrig_skip_wipe:0,warrig_ztilt_mode:0,warrig_soft_cap:50,warrig_fl_smooth:0,warrig_fl_cool:0,warrig_fl_textured:0,warrig_chamber_pre:0,warrig_after:2,warrig_runout:1,warrig_quiet:0,warrig_fwretract:0,warrig_skew_on:0,warrig_anti_ooze:0,warrig_motion:0,warrig_orca_slots:0,warrig_cz_on:0,warrig_plate_pick:'auto'};
 
 // ---------------------------------------------------------------- pages
 function pOverview(){
@@ -1531,6 +1568,7 @@ function pStart(){var d=busy(),h=head('Before print','Printer defaults for every
  else h+=row('Keep filament loaded','Skips the reload and flush when the right slot is already in the head',swVar('warrig_keep_load'));
  var fs=Number(V('warrig_fast'))===1;
  h+=row('Faster print start','Quicker heating and homing, and no nozzle wipe when nothing was loaded. Off = factory timings.',sw(fs,'data-var="warrig_faststart" data-val="'+(fs?0:1)+'"'));
+ h+=row('Anti-ooze start',mac()&&mac()<74?'Needs the newest WarRig print macros':'On: the nozzle waits at the prime line while it heats, so no ooze lands on the print. Off: waits above the bed (stock). Changes the start mode to Custom.',swVar('warrig_anti_ooze',busy()||(mac()&&mac()<74)));
  h+=row('Preheat early','Heats the bed while the Start print page is open on the screen',swVar('warrig_preheat'));
  h+=row('Heat soak',mac()&&mac()<44?'Needs the newest WarRig print macros':'Waits with a hot chamber before probing - only prints that heat the chamber (ABS, ASA, PC, PA). Off = prints as soon as it is hot (stock).',segVar('warrig_soak',[[0,'Off'],[5,'5 min'],[10,'10'],[15,'15'],[20,'20'],[30,'30']]));
  h+='</div></div><div class="cola">'+legend()+meshBox();
@@ -1543,19 +1581,24 @@ function pDuring(){var h=head('During print','Printer defaults. Off = like stock
  h+=row('Quiet mode','70% speed: slower, with softer corners. Silent: 70% and quiet X/Y motors (print macros revision 42 - test it first).',segPick('warrig_quiet',Number(V('warrig_quiet')||0),[[0,'Off'],[1,'70% speed'],[2,'Silent']],mac()&&mac()<42?[2]:null));
  h+=row('Runout sensor','The toolhead sensor pauses the print when filament runs out',swVar('warrig_runout'));
  h+=row('Power-loss resume','Saves the position every 10 s; after a power cut the screen offers to resume',swConf('plr',1));
- h+=row('Firmware retraction','Retraction tuned on the printer. Orca\'s printer profile must use firmware retraction (G10/G11).',swVar('warrig_fwretract'));
  h+=row('TPU speed','TPU, TPE and PEBA slow down by themselves. Off = the slicer\'s speed.',segVar('warrig_soft_cap',[[50,'50%'],[70,'70%'],[0,'Off']]));
- h+=row('Skew correction',V('warrig_skew_measured')?'Loads the measured skew at every print start':'Measure it first on the printer: Toolbox > Tuning > Skew correction',swVar('warrig_skew_on',!V('warrig_skew_measured')&&Number(V('warrig_skew_on'))!==1));
  h+=row('Timelapse',hasC('timelapse')||build()>=58?'The printer\'s own timelapse, for every print':'Needs a newer WarRig on the printer',swConf('timelapse',0,build()&&build()<58));
  h+=row('Chamber pre-heat','For beds of 90 °C and more when the file asks for no chamber heat',segVar('warrig_chamber_pre',[[0,'Off'],[45,'45°'],[50,'50°'],[55,'55°'],[60,'60°']]));
  h+='</div><div class="lab">Input shaper'+TP+'</div>'+shaperBox();
- h+='</div><div class="cola">'+legend()+'</div></div>';return h;}
+ h+='</div><div class="cola">'+legend()+palBox()+'</div></div>';return h;}
+function palBox(){if(mac()&&mac()<66)return '';var l=(P().status||{}).pause_at||[];
+ return '<div class="box"><div class="h" style="font-size:17px">Pause at layer'+TP+'</div><div class="sub" style="margin:2px 0 8px">Up to 5 layers where the print pauses, for magnets, nuts or a colour change. Set it during the print or up to 10 minutes before it starts; it is cleared when the print ends.</div>'
+ +'<div class="kv" style="align-items:center"><span>Pauses at</span><b>'+(l.length?l.join(', '):'None')+'</b></div>'
+ +'<div style="display:flex;gap:8px;margin-top:8px;align-items:center"><input class="n" style="flex:1;width:auto;min-width:0" id="palin" placeholder="e.g. 72, 110" value="'+esc(l.join(', '))+'"><button class="btn p" data-act="palset">Set</button>'+(l.length?'<button class="btn" data-act="palclr">Clear</button>':'')+'</div></div>';}
 function pAfter(){var h=head('After print','Printer defaults. Off = like stock.');
  h+='<div class="cols"><div class="colm"><div class="lab">When the print finishes</div><div class="card">';
  var lh=Number(V('warrig_after'))===1;
  if(build()>=117){var kh2=Number(V('warrig_keep_load'))===1;h+=row('Keep filament in head','On: stays in the head between prints, no reload. Off: back to the tube (stock). Same switch as in Before print.',sw(kh2,'data-var="warrig_keephead" data-val="'+(kh2?0:1)+'"'));}
  else h+=row('Leave filament in head','Off = back to the tube (stock)',sw(lh,'data-var="warrig_after" data-val="'+(lh?2:1)+'"'));
  h+=row('Light off after print','Turns the chamber light off',swConf('lights_off',0));
+ if(build()>=185){h+=row('Clean air','After ABS, ASA, PA and PC the filter fans keep running',segConf('ca_min',0,[[0,'Off'],[5,'5 min'],[10,'10'],[15,'15'],[20,'20']]));
+  var ip=Number(C('apo_ip',0));h+=row('Auto power off',ip?'Switches the smart plug off when the print is done and the printer is cool; the screen counts down 60 s first so it can be cancelled.':'Set up the smart plug on the printer first (Toolbox &gt; Print &gt; Auto power off)',swConf('apo_on',0,!ip&&Number(C('apo_on',0))!==1));
+  h+=row('Part ready alert','Tells you when the bed is under 35°',swConf('pr_on',0));}
  h+='</div>';
  h+='</div><div class="cola">'+legend()+'</div></div>';return h;}
 function shaperBox(){var sh=P().shaper||{},x=sh.x||['',0],y=sh.y||['',0],have=Number(x[1])>0||Number(y[1])>0;
@@ -1582,8 +1625,13 @@ function pBox(){var b=P().box||{},h=head('Filament &amp; BOX','Live from the pri
  if(!f.length)h+='<tr><td colspan="3" class="sub">Open Prepare once so the plugin can see your filaments.</td></tr>';
  h+='</table></div><div class="lab">Options</div><div class="card">'+row('Turn spools while drying','Only runs with every slot unloaded',swConf('dry_roll',0))
  +row('Track spool weight','Keeps the grams left on each spool: set it once on the printer (Filament &gt; Edit slot), then every print takes off what it used',swVar('warrig_spool_track'))
- +row('Spoolman','When Moonraker has Spoolman, a linked slot takes its weight from Spoolman and books what each print used',swVar('warrig_spoolman'))+'</div></div>';
+ +row('Spoolman','When Moonraker has Spoolman, a linked slot takes its weight from Spoolman and books what each print used',swVar('warrig_spoolman'))
+ +(mac()>=66?row('Slicer slots','A print sent from Orca uses the slot picked in Orca\'s print dialog, or filament 1 = S1, 2 = S2 ... with the WarRig profile',segVar('warrig_orca_slots',[[0,'As picked'],[1,'Filament N = Slot N']])):'')+'</div>'+purgeBox()+'</div>';
  h+='<div class="cola"><div class="box"><div class="lab" style="margin:0">Drying</div><div class="big" style="font-size:26px">'+(b.dry_left?esc(b.dry_mat)+' · '+b.dry_left+' min':'Not drying')+'</div><div class="sub">Start drying on the printer screen or in Companion.</div></div>'+legend()+'</div></div>';return h;}
+var PMG=[['pm_pla','PLA'],['pm_petg','PETG'],['pm_abs','ABS / ASA'],['pm_tpu','TPU'],['pm_pa','PA / PC']];
+function purgeBox(){if(build()<185)return '';var h='<div class="lab">Purge per material</div><div class="card"><div class="sub" style="padding:8px 0 4px">How much is flushed on a slot change, compared to now (100% = as it is today). 50–200%.</div>';
+ PMG.forEach(function(g){h+=row(g[1],'','<span><input class="n" type="number" min="50" max="200" step="10" value="'+esc(C(g[0],100))+'" data-confnum="'+g[0]+'"> %</span>','');});
+ return h+row('Dark to light','40% more when going from a dark to a light colour',swConf('pm_dl',0),'')+'</div>';}
 function pPresets(){var h=head('Presets &amp; night mode','Shared with the printer screen and Companion'),d=!hasC('nm_on');
  h+='<div class="cols"><div class="colm"><div class="lab">Preheat presets'+TP+'</div><div class="card" style="padding:4px 16px"><table><tr><th>Preset</th><th>Nozzle °C</th><th>Bed °C</th><th>Chamber °C</th></tr>';
  for(var n=0;n<4;n++){h+='<tr><td>Preset '+(n+1)+'</td>'+['n','b','c'].map(function(x){return '<td><input class="n" type="number" min="0" value="'+esc(C('pre'+n+'_'+x,''))+'" data-confnum="pre'+n+'_'+x+'"></td>';}).join('')+'</tr>';}
@@ -1596,14 +1644,18 @@ function pPresets(){var h=head('Presets &amp; night mode','Shared with the print
  h+=row('Screen brightness','%','<input class="n" type="number" min="5" max="100" value="'+esc(C('nm_bri',20))+'" data-confnum="nm_bri">','');
  h+=row('Beeps stay on','',swConf('nm_beep',1),'');
  h+='</div></div><div class="cola">'+legend()+bedDryBox()+'<div class="box sub">Temperatures are held to the printer\'s own limits. If the printer has to lower one, it changes here too.</div></div></div>';return h;}
+var FM=[['Faster purge','Feeds faster while purging'],['Short purge wait','1.5 s instead of 5 s'],['Purge by colour','Less after a darker colour, more going dark to light'],['Skip extra Z lift','When the bed is already low'],['Park at chute when idle','After a load or unload']];
+function fmBox(d){if(mac()&&mac()<76)return '';var v=Number(V('warrig_motion')||0)&31,h='<div class="lab">Filament &amp; movement</div><div class="card">';
+ FM.forEach(function(f,i){var on=(v>>i)&1;h+=row(f[0],f[1],sw(on,'data-var="warrig_motion" data-val="'+(v^(1<<i))+'"',d));});
+ return h+'<div class="sub" style="padding:8px 0">All off by default. These switches do not change the start mode.'+(v?' <button class="btn" style="padding:4px 10px;min-height:0;margin-left:6px" data-var="warrig_motion" data-val="0"'+(d?' disabled':'')+'>All off</button>':'')+'</div></div>';}
 function pSystem(){var d=busy(),h=head('System','Changed only while the printer is idle. Off = like stock.');
  h+='<div class="cols"><div class="colm"><div class="lab">Tweaks</div><div class="card">';
  h+=row('Small system log','Caps the log at 50 MB (stock 500 MB). Older log entries are deleted. On by default.',swConf('tw_log',build()>=59?1:0,d));
  h+=row('Wi-Fi always awake','Wi-Fi power save off. On by default.',swConf('tw_wifi',build()>=59?1:0,d));
  h+=row('Klipper priority','Klipper runs ahead of the other programs',swConf('tw_klip',0,d));
  if(build()>=116){var bf=Number(C('tw_fan',0));bf=bf<=0?0:bf===1?40:bf<=30?25:bf<=50?40:60;h+=row('Board fan',(build()>=121?'Stock: full speed whenever the Z motors are on, so always. Quiet: full when printing, heating or the extruder motor is on; when idle it speeds up if the printer gets warm (from 50°C, full at 65°C). It never stops. Switching between Stock and a level restarts Klipper (about 30 s) and asks first; another level needs no restart.':build()>=119?'Stock: full speed whenever the Z motors are on, so always. Quiet: full when printing, heating or the extruder motor is on; when idle it speeds up if the printer gets warm (from 50°C, full at 65°C). It never stops. Restarts Klipper (about 30 s), asks first.':'Stock: full speed whenever the Z motors are on, so always. Quiet: lower when idle, full when the nozzle, bed or chamber heats or the extruder runs. Restarts Klipper (about 30 s), asks first.'),'<div class="seg">'+[[0,'Stock'],[25,'25%'],[40,'40%'],[60,'60%']].map(function(o){return '<button class="'+(bf===o[0]?'on':'')+'" data-boardfan="'+o[0]+'"'+(d?' disabled':'')+'>'+o[1]+'</button>';}).join('')+'</div>');}
- h+=row("Maker's cloud link off",build()&&build()<58?'Needs a newer WarRig on the printer':'Stops the maker\'s own remote link. WarRig Companion, the slicer and Tailscale keep working.',swConf('tw_tun',0,d||(build()&&build()<58)));
- h+='</div><div class="lab">Printer sounds</div><div class="card">';
+ if(build()>=183)h+=row('Fluidd box panel','Beta. Fixes Fluidd\'s Box panel: slot colours, brands and materials read and saved right, Load / Unload / Eject locked while the box is busy, print dialog slots that match the box. Only for the stock Fluidd of firmware 01.01.03.01 and later. Reload Fluidd afterwards.',swConf('tw_fluidd',0,d));
+ h+='</div>'+fmBox(d)+'<div class="lab">Printer sounds</div><div class="card">';
  var ns=mac()&&mac()<42;
  h+=row('Stock beeps','Homing, print end, cancel',swConf('beep',1));
  h+=row('Print done',ns?'Needs a newer WarRig on the printer':'Three short beeps',swConf('snd_done',0,ns));
@@ -1630,16 +1682,21 @@ function meshBox(){var mm=X().mesh;if(!mm||!mm.m)return '';var a=mm.m,lo=1e9,hi=
  +'<div style="display:grid;grid-template-columns:repeat('+cols+',minmax(0,1fr));gap:2px">';
  for(var y=a.length-1;y>=0;y--)a[y].forEach(function(v){h+='<div title="'+v.toFixed(3)+' mm" style="background:'+col(v)+';border-radius:3px;aspect-ratio:1/1;display:flex;align-items:center;justify-content:center;font-size:'+(cols>8?8:10)+'px;font-weight:700;color:#0B0D10">'+(cols<=10?v.toFixed(2):'')+'</div>';});
  return h+'</div><div class="sub" style="margin-top:6px">Blue = lower, orange = higher. A new mesh is made at the next print that probes.</div></div>';}
+var MTH=[['filter','Air filter','Replace the carbon / HEPA filter',300,400],['nozzle','Nozzle','Check for wear; a hardened nozzle for CF / GF filament',400,500]];
 var MT=[['xy','X/Y linear shafts','Clean (alcohol), light machine oil ~68 cSt',14,28],['z','Z lead screws','Clean (alcohol), NLGI 2 grease',30,90],['desic','Box desiccant','Check the colour, replace when used',28,42],['ptfe','Box PTFE tubes','Look for wear, kinks and debris',30,30],['shaft','Box support shafts','Remove dust, check they turn freely',30,30],['fans','Fans','Compressed air, printer off, hold the blades',30,30]];
-function maint(){var c=S.printer.conf||{},today=Math.floor(Date.now()/86400000),out=[];MT.forEach(function(m){if(Number(c['mt_'+m[0]+'_off']||0))return;var d=Number(c['mt_'+m[0]+'_d']||0);if(!d||d>today)return;var iv=Number(c['mt_'+m[0]+'_i']||0),from=iv>0?iv:m[3],to=Math.max(m[4],from),age=today-d;out.push({name:m[1],use:m[2],age:age,from:from,to:to,st:age>to?2:age>=from?1:0});});return out;}
+function maint(){var c=S.printer.conf||{},today=Math.floor(Date.now()/86400000),out=[];MT.forEach(function(m){if(Number(c['mt_'+m[0]+'_off']||0))return;var d=Number(c['mt_'+m[0]+'_d']||0);if(!d||d>today)return;var iv=Number(c['mt_'+m[0]+'_i']||0),from=iv>0?iv:m[3],to=Math.max(m[4],from),age=today-d;out.push({name:m[1],use:m[2],age:age,from:from,to:to,st:age>to?2:age>=from?1:0});});
+ var tt=(X().totals||{}).time;if(tt!==undefined){var hrs=Math.floor(tt/3600);MTH.forEach(function(m){if(Number(c['mt_'+m[0]+'_off']||0))return;var d=Number(c['mt_'+m[0]+'_d']);if(isNaN(d)||d<0||d>hrs)return;var iv=Number(c['mt_'+m[0]+'_i']||0),from=iv>0?iv:m[3],to=Math.max(m[4],from),age=hrs-d;out.push({name:m[1],use:m[2],age:age,from:from,to:to,st:age>to?2:age>=from?1:0,h:1});});}
+ return out;}
 function maintBox(all){var l=maint();if(!l.length)return all?'<div class="box sub">No maintenance reminders from the printer yet.</div>':'';var due=l.filter(function(x){return x.st>0;});if(!all&&!due.length)return '';
  var h='<div class="box"><div class="lab" style="margin:0 0 6px">Maintenance'+(due.length?' · '+due.length+' due':'')+'</div>';
- (all?l:due).forEach(function(x){h+='<div class="kv" style="align-items:center"><span><b>'+esc(x.name)+'</b><br><span class="sub">'+esc(x.use)+'</span></span><b style="color:'+(x.st===2?'var(--bad)':x.st===1?'var(--warn)':'var(--ok)')+'">'+(x.st===2?'Overdue · ':x.st===1?'Due · ':'')+x.age+' d ago</b></div>';});
+ (all?l:due).forEach(function(x){h+='<div class="kv" style="align-items:center"><span><b>'+esc(x.name)+'</b><br><span class="sub">'+esc(x.use)+'</span></span><b style="color:'+(x.st===2?'var(--bad)':x.st===1?'var(--warn)':'var(--ok)')+'">'+(x.st===2?'Overdue · ':x.st===1?'Due · ':'')+x.age+(x.h?' h':' d ago')+'</b></div>';});
  return h+'<div class="sub" style="margin-top:6px">Mark a job done on the printer: Care &gt; Maintenance.</div></div>';}
 function tuneBox(){var x=X(),ph=x.phase,ho=x.homing,sh=(S.printer.shaper||{}),h='<div class="box"><div class="h" style="font-size:17px">Tuning results'+TP+'</div><div class="sub" style="margin:2px 0 6px">Run on the printer: Toolbox &gt; Tuning. Shown here only.</div>';
  if(ph)h+='<div class="kv"><span>Phase correction</span><b>'+(Number(ph.on)?'On':'Off')+(Number(ph.prof)?' · '+(Number(ph.mx)>=0?'X '+ph.mx+'% ':'')+(Number(ph.my)>=0?'Y '+ph.my+'% ':'')+'smoother':' · not calibrated')+'</b></div>';
  var sx=(sh.x||[]),sy=(sh.y||[]);if(sx[0]||sy[0])h+='<div class="kv"><span>Input shaper</span><b>X '+esc(sx[0]||'-')+' '+(Number(sx[1])||0).toFixed(1)+' Hz · Y '+esc(sy[0]||'-')+' '+(Number(sy[1])||0).toFixed(1)+' Hz</b></div>';
  if(x.shaper_test&&x.shaper_test.state==='busy')h+='<div class="kv"><span>Input shaper test</span><b style="color:var(--warn)">Measuring…</b></div>';
+ if(mac()>=66){var czc=Number(V('warrig_cz_coef')||0),czl=Number(V('warrig_cz_last')||0),czo=Number(V('warrig_cz_on')||0)===1&&czc!==0;
+  h+='<div class="kv" style="align-items:center"><span>Chamber Z<br><span class="sub">'+(czc?czc.toFixed(2)+' µm per °C kept':czl?'Test done ('+czl.toFixed(2)+' µm/°C), keep it on the printer':'Run the test on the printer (about 40 min)')+'</span></span>'+sw(czo,'data-var="warrig_cz_on" data-val="'+(czo?0:1)+'"',busy()||(!czc&&!czo))+'</div>';}
  if(ho&&Number(ho.have))h+='<div class="kv"><span>Homing sensitivity</span><b>X '+ho.ax+' · Y '+ho.ay+((ho.ax!==ho.sx||ho.ay!==ho.sy)?' (stock '+ho.sx+' / '+ho.sy+')':' (stock)')+'</b></div>';
  if(!ph&&!(sx[0]||sy[0])&&!(ho&&Number(ho.have)))h+='<div class="sub">Nothing measured yet.</div>';
  return h+'</div>';}
@@ -1713,7 +1770,7 @@ document.addEventListener('click',function(e){var b=e.target.closest('button,[da
  var ejs=b.getAttribute('data-eject');if(ejs!==null){var en=Number(ejs);ask('Eject S'+(en+1)+'?','The filament winds back into the box and the slot is cleared, ready for a new spool.',function(){send({cmd:'eject_slot',slot:en});},'Eject');return;}
  var skn=b.getAttribute('data-skipobj');if(skn!==null){ask('Skip '+b.getAttribute('data-num')+' · '+skn+'?','The other objects carry on. Can\'t be undone for this print.',function(){send({cmd:'skip_obj',name:skn});},'Skip');return;}
  var osn=b.getAttribute('data-objspeed');if(osn!==null){send({cmd:'obj_speed',name:osn,pct:Number(b.getAttribute('data-val'))});return;}
- var c=b.getAttribute('data-conf');if(c!==null){var cv=Number(b.getAttribute('data-val'));if(c==='tw_log'&&cv===1){ask('Small system log','Older log entries on the printer are deleted. Turn it on?',function(){send({cmd:'set_conf',key:c,value:cv});},'Turn on');return;}if(c==='tw_moves'){ask(cv===1?'Faster probing moves?':'Faster probing moves off?',cv===1?'The head moves between the probe points at 250 mm/s (stock 100), Z tilt at 300 mm/s (stock 150), and Z homing backs off 5 mm before its second touch (stock 10). Klipper restarts (about 30 seconds); if it does not come back the change is undone.':'Bed mesh and Z tilt travel go back to the stock speeds. Klipper restarts (about 30 seconds).',function(){send({cmd:'set_conf',key:c,value:cv});},cv===1?'Switch on':'Switch off');return;}send({cmd:'set_conf',key:c,value:cv});return;}
+ var c=b.getAttribute('data-conf');if(c!==null){var cv=Number(b.getAttribute('data-val'));if(c==='tw_log'&&cv===1){ask('Small system log','Older log entries on the printer are deleted. Turn it on?',function(){send({cmd:'set_conf',key:c,value:cv});},'Turn on');return;}if(c==='tw_fluidd'){ask(cv===1?'Fluidd box panel fix (beta)?':'Fluidd box panel back to stock?',cv===1?'Fixes Fluidd\'s Box panel on the printer. Only for the stock Fluidd of firmware 01.01.03.01 and later - anything else is left as it is. The stock files are kept. Reload Fluidd in the browser afterwards.':'Fluidd\'s page file and the filament list go back to the stock ones kept on the printer. Reload Fluidd in the browser afterwards.',function(){send({cmd:'set_conf',key:c,value:cv});},cv===1?'Switch on':'Back to stock');return;}if(c==='tw_moves'){ask(cv===1?'Faster probing moves?':'Faster probing moves off?',cv===1?'The head moves between the probe points at 250 mm/s (stock 100), Z tilt at 300 mm/s (stock 150), and Z homing backs off 5 mm before its second touch (stock 10). Klipper restarts (about 30 seconds); if it does not come back the change is undone.':'Bed mesh and Z tilt travel go back to the stock speeds. Klipper restarts (about 30 seconds).',function(){send({cmd:'set_conf',key:c,value:cv});},cv===1?'Switch on':'Switch off');return;}send({cmd:'set_conf',key:c,value:cv});return;}
  var ar=b.getAttribute('data-air');if(ar!==null){send({cmd:'set_air',mode:Number(ar)});return;}
  var po=b.getAttribute('data-polar');if(po!==null){send({cmd:'set_polar',value:Number(po)});return;}
  var pl=b.getAttribute('data-plugin');if(pl!==null){send({cmd:'set_plugin',key:pl,value:Number(b.getAttribute('data-val'))});return;}
@@ -1725,6 +1782,7 @@ document.addEventListener('click',function(e){var b=e.target.closest('button,[da
  if(a==='fwrestart'){ask('Restart the printer?','Klipper starts again (about a minute). Nothing is printed; Resume is offered on the printer screen when a print was running.',function(){send({cmd:'fw_restart'});},'Restart');return;}
  if(a==='extfeed'){var ft=Number(b.getAttribute('data-temp')),fs2=Number(b.getAttribute('data-soft'));ask('Feed and flush the external spool?','The head goes to the chute and heats to '+ft+'°C, then 80 mm is fed and flushed and it cools down. Push the filament into the head first.',function(){send({cmd:'ext_feed',temp:ft,soft:fs2});},'Feed');return;}
  if(a==='bdstart'){var hrs=Math.max(1,Math.min(24,Number((document.getElementById('bdhours')||{}).value)||12)),m0=BDRY[bdSel];bdHours=hrs;ask('Dry '+m0[0]+' on the bed?','Bed '+m0[1]+'°, chamber '+m0[2]+'° for '+hrs+' h. Put the spool on the bed and close the door.',function(){send({cmd:'bed_dry',mat:m0[0],bed:m0[1],chamber:m0[2],hours:hrs});},'Start');return;}
+ if(a==='palset'||a==='palclr'){var pv=a==='palclr'?'':String((document.getElementById('palin')||{}).value||''),pl2=pv.split(/[ ,;]+/).filter(function(x){return x;}).map(Number);if(pl2.some(function(x){return !(x>=1&&x<=9999&&x===Math.floor(x));})){toast('Layers are whole numbers, like 72, 110',true);return;}if(pl2.length>5){toast('Up to 5 layers',true);return;}send({cmd:'pause_at',layers:pl2});return;}
  if(a==='bdadd'){send({cmd:'bed_dry_add'});return;}
  if(a==='bdstop'){ask('Stop drying?','The bed and chamber heaters go off.',function(){send({cmd:'bed_dry_stop'});},'Stop');return;}
  if(a==='extretract'){var xt2=Number(b.getAttribute('data-temp')),xs2=Number(b.getAttribute('data-soft'));ask('Pull back the external spool?','The nozzle heats to '+xt2+'°C, then the filament is pulled 100 mm back out of the gears. Pull it out of the top by hand when the printer says so.',function(){send({cmd:'ext_retract',temp:xt2,soft:xs2});},'Pull back');return;}
@@ -2404,6 +2462,10 @@ class Runtime:
                 self._need(r).bed_dry_stop()
                 self._wake.set()
                 return self._done("Bed drying stopped - heaters off.")
+            if cmd == "pause_at":
+                got = self._need(r).pause_at(msg.get("layers") or [])
+                self._wake.set()
+                return self._done(("Pauses at layer " + ", ".join(str(x) for x in got) + ".") if got else "Pause at layer cleared.")
             if cmd == "refresh_extras":
                 self._extras_t = 0
                 self._wake.set()
