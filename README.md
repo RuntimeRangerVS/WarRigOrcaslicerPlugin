@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/RuntimeRangerVS/WarRigOrcaslicerPlugin/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/RuntimeRangerVS/WarRigOrcaslicerPlugin?label=download&color=ff7a12"></a>
-  <img alt="Plugin" src="https://img.shields.io/badge/plugin-1.7.2-ff7a12">
+  <img alt="Plugin" src="https://img.shields.io/badge/plugin-1.8.0-ff7a12">
   <img alt="Printer" src="https://img.shields.io/badge/printer-QIDI%20Q2-ff7a12">
   <img alt="OrcaSlicer" src="https://img.shields.io/badge/OrcaSlicer-2.5%20or%20newer-555">
   <img alt="WarRig" src="https://img.shields.io/badge/WarRig-V1.3-555">
@@ -32,7 +32,7 @@ left exactly as OrcaSlicer makes it.
 
 ## Contents
 
-- [What's new in 1.7.2](#whats-new-in-172)
+- [What's new in 1.8.0](#whats-new-in-180)
 - [Install](#install)
 - [Connect to your printer](#connect-to-your-printer)
 - [Set up OrcaSlicer](#set-up-orcaslicer)
@@ -48,32 +48,26 @@ left exactly as OrcaSlicer makes it.
 
 ---
 
-## What's new in 1.7.2
+## What's new in 1.8.0
 
-Matched to the newest WarRig.
+- **Spool assignments** (Filament & BOX) - pick a slot (1A-4D or EXT) and set its material, colour and an optional
+  name, then save it to the printer. Only materials that suit the nozzle on the printer are listed.
+- Shows which slots have an RFID tag, and warns when the RFID and the saved values don't match.
+- Saving asks first, only works while the printer is idle, stops if the slot changed in the meantime, and reads the
+  slot back afterwards to check it was saved.
+- The BOX cards show the names and colours saved on the printer.
+- QIDI ASA-CF added to the filament names.
 
-- **Anti-ooze start** (Before print) - the nozzle waits at the prime line while it heats.
-- **Pause at layer** (During print) - up to 5 layers where the print pauses, for magnets, nuts or a colour change.
-- **Clean air, Auto power off and Part ready alert** (After print).
-- **Slicer slots** (Filament & BOX) - use the slot picked in Orca, or filament 1 = S1, 2 = S2 ...
-- **Purge per material** (Filament & BOX) - how much is flushed for PLA, PETG, ABS / ASA, TPU and PA / PC, plus
-  extra from a dark to a light colour.
-- **Filament & movement** (System) - faster purge, short purge wait, purge by colour, skip extra Z lift and park at
-  the chute when idle. All off by default.
-- **Fluidd box panel fix** (System).
-- **Chamber Z** in Tuning results - switch it on or off once the test has been run on the printer.
-- **Air filter and nozzle** reminders in Maintenance, counted in print hours.
-- **Removed:** firmware retraction and skew correction (no longer on the printer), and the cloud link switch, which
-  is now Settings > Network > LAN only on the printer.
+Spool assignments need the newest WarRig.
 
 ---
 
 ## Install
 
-Plugin 1.7.2 is made for the newest WarRig. You need a QIDI Q2 running WarRig,
+Plugin 1.8.0 is made for the newest WarRig. You need a QIDI Q2 running WarRig,
 OrcaSlicer 2.5 or newer, and the printer and PC on the same home network.
 
-1. Download **WarRig_OrcaPlugin.zip** (plugin 1.7.2) from the
+1. Download **WarRig_OrcaPlugin.zip** (plugin 1.8.0) from the
    [latest release](https://github.com/RuntimeRangerVS/WarRigOrcaslicerPlugin/releases/latest)
    (or [download/WarRig_OrcaPlugin.zip](download/WarRig_OrcaPlugin.zip)).
 2. In OrcaSlicer open **Plugins** > **Install local plugin** and pick the zip - or close OrcaSlicer and unzip it so
@@ -151,7 +145,7 @@ Quiet mode (Off / 70% speed / Silent), runout sensor, power-loss resume, TPU spe
 <td width="50%"><b>Air system</b> - Auto, Cooling, Heating and Off like Control > Air system on the screen, with every fan's live speed (board fan included), the polar cooler and the chamber.<br><img src="docs/images/air_system.png" alt="Air system"></td>
 </tr>
 <tr>
-<td><b>Filament & BOX</b> - the slots and the EXT spool with filament names and grams left, feed and pull back for the EXT spool, eject a slot, drying, which slot matches each Orca filament, spool weight, Spoolman, <b>slicer slots</b> and <b>purge per material</b>.<br><img src="docs/images/filament_box.png" alt="Filament and BOX"></td>
+<td><b>Filament & BOX</b> - the slots and the EXT spool with filament names and grams left, feed and pull back for the EXT spool, eject a slot, drying, <b>spool assignments</b>, which slot matches each Orca filament, spool weight, Spoolman, <b>slicer slots</b> and <b>purge per material</b>.<br><img src="docs/images/filament_box.png" alt="Filament and BOX"></td>
 <td><b>Presets & night mode</b> - the four preheat presets, night mode and <b>drying on the bed</b>, held to the printer's own limits.<br><img src="docs/images/presets_night.png" alt="Presets and night mode"></td>
 </tr>
 <tr>

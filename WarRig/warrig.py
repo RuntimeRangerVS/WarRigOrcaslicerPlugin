@@ -5,7 +5,7 @@
 # name = "WarRig"
 # description = "WarRig Firmware Mod for the QIDI Q2: the printer's WarRig options in a WarRig tab, a WarRig panel in Prepare, with this print's choices written into the G-code when you slice, and a read-back of what the printer used."
 # author = "RuntimeRangerVS"
-# version = "1.7.2"
+# version = "1.8.0"
 # ///
 """WarRig for OrcaSlicer.
 
@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-PLUGIN_VERSION = "1.7.2"
+PLUGIN_VERSION = "1.8.0"
 LINK_APIS = (1, 2)               # WarRig Link contract versions this plugin knows
 CLIENT_NAME = "slicer"
 
@@ -113,6 +113,7 @@ SYSTEM_CONF = ("tw_log", "tw_wifi", "tw_klip", "tw_tun", "tw_moves", "tw_fan", "
 NEWER_CONF = {"timelapse": 58, "tw_tun": 58, "tw_moves": 62}
 
 STATUS_OBJECTS = (
+    "warrig_materials",
     "print_stats=state,filename,print_duration,info,message",
     "virtual_sdcard=progress,is_active",
     "extruder=temperature,target",
@@ -151,6 +152,7 @@ AIR_GCODE = {
 # filament profiles (QIDI Studio, system/Q Series/filament). Unknown codes are shown as they are.
 FILAMENT_IDS = {
     "GFB99": ("QIDI ASA-CF", "ASA-CF"),
+    "QD_1_1_20": ("QIDI ASA-CF (profile only)", "ASA-CF"),
     "QFA00": ("QIDI PLA Basic", "PLA"),
     "QFA01": ("QIDI PLA Matte Basic", "PLA"),
     "QFA02": ("QIDI PLA Rapido", "PLA"),
@@ -495,6 +497,7 @@ class WarRig:
             self.macros = _num(self.info.get("macros_rev"), 0)
         out = {"ok": True, "t": int(time.time()), "status": self._status(status)}
         out["fans"] = self._fans(status)
+        out["materials"] = status.get("warrig_materials") or {}
         out["warrig"] = self.is_warrig()
         out["stock_screen"] = bool(self.stock)
         out["info"] = self.info or {}
@@ -516,6 +519,15 @@ class WarRig:
             self.settings = g("settings") or {"rev": 0, "conf": {}}
             out["conf"] = dict(self.settings.get("conf") or {})
             out["box"] = name_slots(g("box") or {})
+            live = out["materials"]
+            for entry in out["box"].get("slots") or []:
+                row = (live.get("slots") or {}).get(str(entry.get("slot")))
+                if row and row.get("valid"):
+                    entry["material"] = entry["code"] = row["code"]
+                    entry["name"], entry["type"] = filament_name(row["code"])
+                    entry["name"] = row.get("label") or live["materials"].get(row["code"],entry["name"])
+                    if re.fullmatch("[A-F0-9]{6}",row.get("color","")):
+                        entry["color"] = "#" + row["color"]
             out["ack"] = g("next_print_ack") or {}
             ev = g("events") or {}
             evl = (ev.get("list") or []) if isinstance(ev, dict) else []
@@ -975,6 +987,32 @@ class WarRig:
         else:
             self._send_long("M604 S%d T2\nM106 S255\nG4 P2000\nM106 S0\nM104 S0" % t)
         return t
+
+    def sync_slot(self, msg):
+        status = self._idle_only()
+        sync = status.get("warrig_materials") or {}
+        slot = str(msg.get("slot",""))
+        code = str(msg.get("code",""))
+        color = str(msg.get("color","")).upper()
+        token = str(msg.get("token",""))
+        label = str(msg.get("label","")).strip()
+        if not re.fullmatch(r"(?:[0-9]|1[0-6])",slot) or not re.fullmatch("[a-f0-9]{16}",token):
+            raise LinkError("Invalid slot. Refresh.")
+        row = (sync.get("slots") or {}).get(slot) or {}
+        if row.get("token") != token or not sync.get("idle"):
+            raise LinkError("Slot changed or printer busy. Refresh and check the spool.")
+        if not re.fullmatch("[A-Za-z0-9_-]{1,24}",code) or code not in sync.get("materials",{}):
+            raise LinkError("Choose a material supported by the current nozzle.")
+        if not re.fullmatch("[A-F0-9]{6}",color) or len(label.encode())>72 or (label and not label.isprintable()):
+            raise LinkError("Check colour or shorten the custom name.")
+        text = label.encode().hex() or "CLEAR"
+        script = "WARRIG_SLOT_EDIT SLOT=%s EXPECT=%s ID=%s COLOR=%s LABEL=%s CONFIRM=%d" % (
+            slot,token,code,color,text,int(msg.get("confirmed") is True))
+        self.mr.gcode(script)
+        after = (self.mr.query().get("warrig_materials") or {}).get("slots",{}).get(slot,{})
+        if (after.get("code"),after.get("color"),after.get("label")) != (code,color,label):
+            raise LinkError("Save unconfirmed. Refresh before retrying.")
+        return "Slot saved and verified."
 
     def eject_slot(self, slot):
         """Winds a slot's filament back into the box and clears the slot for a new spool (print macros 65)."""
@@ -1613,8 +1651,32 @@ function pAir(){var f=P().fans||{},st=P().status||{},m=Number(C('air_mode',0)),o
  h+='<div class="lab">Fans</div><div class="grid g4">'+fan('Part',f.part)+fan('Side',f.side)+fan('Circulation',f.circulation,'')+fan('Exhaust',f.exhaust)+fan('Hotend',f.hotend)+fan('Board',f.board,f.board&&f.board.temp!==undefined?'computer '+f.board.temp+'°':'')+'</div>';
  h+='<div class="card">'+row('Polar cooler','Can be switched by hand after picking a mode',sw(f.polar&&f.polar.pct>0,'data-polar="'+(f.polar&&f.polar.pct>0?0:1)+'"',old||!f.polar),'')+row('Chamber',st.chamber?st.chamber[0]+'° now, target '+(st.chamber[1]||'off')+(st.chamber[1]?'°':''):'No chamber heater found','','')+'</div>';
  h+='</div><div class="cola">'+legend()+'<div class="box sub">Picking a mode sends the same commands as the printer screen. Fan speeds during a print still come from Orca\'s filament cooling settings.</div></div></div>';return h;}
+var editSpool=null;
+function spoolName(n){return n===16?'EXT':(1+Math.floor(n/4))+'ABCD'[n%4];}
+function spoolEditor(){
+ var s=P().materials;if(!s||!s.slots)return s&&s.tokens?'<div class="box">Material list unavailable. Check nozzle settings and refresh.</div>':'';
+ var h='<div class="box"><div class="h" style="font-size:18px">Spool assignments · '+esc(s.nozzle)+' mm</div>';
+ if(!editSpool){
+ Object.keys(s.slots).forEach(function(k){
+ var n=Number(k),r=s.slots[k];if(n!==16&&n>=4*Math.min(4,Number((P().vars||{}).box_count||0))&&!r.code&&!r.rfid)return;
+ h+='<button class="btn" style="margin:4px" data-spool="'+n+'">'+spoolName(n)+' · '+esc(r.label||s.materials[r.code]||'Choose material')+(r.conflict?' · Check RFID':r.rfid?' · RFID':'')+'</button>';});
+ return h+'</div>';}
+ var d=editSpool,r=s.slots[d.slot],stale=!r||r.token!==d.token;
+ h+='<p>'+spoolName(d.slot)+' · '+esc(d.original)+(d.grams!=null?' · '+esc(d.grams)+' g':'')+'</p>';
+ if(stale)h+='<p>Slot changed. Close and reopen to refresh.</p>';
+ else if(d.conflict)h+='<p>RFID and saved values differ. Check the physical spool first.</p>';
+ h+='<select id="wrMat" style="max-width:100%;padding:8px"><option value="">Choose printer material</option>';
+ Object.keys(s.materials).sort(function(a,b){return s.materials[a].localeCompare(s.materials[b]);}).forEach(function(k){
+ if(/^[A-Za-z0-9_-]+$/.test(k))h+='<option value="'+k+'"'+(k===d.code?' selected':'')+'>'+esc(s.materials[k])+'</option>';});
+ h+='</select> <input type="color" id="wrRGB" value="#'+d.color+'"><p>Custom spool name (optional)</p><input id="wrLabel" maxlength="72" value="'+esc(d.label).replace(/"/g,'&quot;')+'"><p class="sub">Uses the selected printer material. Slicing presets stay local.</p>';
+ return h+'<button class="btn" data-spool="close">Close</button> <button class="btn" data-spool="save"'+(stale||!s.idle||r.reading||!d.code?' disabled':'')+'>Save to printer</button></div>';
+}
+document.addEventListener('input',function(e){if(!editSpool)return;
+ if(e.target.id==='wrLabel')editSpool.label=e.target.value;
+ if(e.target.id==='wrRGB')editSpool.color=e.target.value.slice(1).toUpperCase();});
+document.addEventListener('change',function(e){if(editSpool&&e.target.id==='wrMat'){editSpool.code=e.target.value;e.target.blur();render();}});
 function pBox(){var b=P().box||{},h=head('Filament &amp; BOX','Live from the printer');
- h+='<div class="cols"><div class="colm">'+boxChips();
+ h+='<div class="cols"><div class="colm">'+boxChips()+spoolEditor();
  if(mac()>=60){var xe=extSlot(),xt=String(((xe.s||{}).type)||'').toUpperCase(),xsoft=xt.indexOf('TPU')>=0,xtemp=xsoft?225:xt.indexOf('PETG')>=0?240:(xt.indexOf('ABS')>=0||xt.indexOf('ASA')>=0)?250:220,xbusy=busy();
   h+='<div class="box"><div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><div class="h" style="font-size:18px">External spool</div><div class="sub" style="margin-top:2px">Feed &amp; flush: push the filament into the head first, it feeds and flushes at the chute. Pull back: heats to '+xtemp+'°C and pulls the filament 100 mm back out of the extruder gears, no cut'+(xsoft?', slowly for TPU':'')+'. Then pull it out of the top by hand. Also for a cold pull.</div></div><div style="display:flex;flex-direction:column;gap:6px"><button class="btn" data-act="extfeed" data-temp="'+xtemp+'" data-soft="'+(xsoft?1:0)+'"'+(xbusy?' disabled':'')+'>Feed &amp; flush</button><button class="btn" data-act="extretract" data-temp="'+xtemp+'" data-soft="'+(xsoft?1:0)+'"'+(xbusy?' disabled':'')+'>Pull back</button></div></div></div>';}
  if(mac()>=65){var esl=((P().box||{}).slots||[]).filter(function(s){return s.slot<16&&s.state>=1;});if(esl.length)h+='<div class="box"><div class="h" style="font-size:18px">Eject a slot</div><div class="sub" style="margin:2px 0 8px">Winds the filament back into the box and clears the slot (colour, material, weight), ready for a new spool.</div><div style="display:flex;gap:6px;flex-wrap:wrap">'+esl.map(function(s){return '<button class="btn" data-eject="'+s.slot+'"'+(busy()?' disabled':'')+'><span style="display:inline-block;width:10px;height:10px;border-radius:5px;background:'+esc(s.color||'#888')+';margin-right:6px"></span>S'+(s.slot+1)+'</button>';}).join('')+'</div></div>';}
@@ -1754,7 +1816,7 @@ function render0(){var p=P(),m=document.getElementById('main');
  else{sy.innerHTML='<span style="color:var(--ok)">Synced</span>';ss.textContent='WarRig '+esc((p.info||{}).version||'V1.0')+' · '+new Date().toLocaleTimeString();}
  var locked=!p.warrig||!p.api_ok;
  var navs=document.querySelectorAll('.nav[data-page]');for(var i=0;i<navs.length;i++)navs[i].classList.toggle('on',navs[i].getAttribute('data-page')===page);
- var keep=document.activeElement&&document.activeElement.tagName==='INPUT'&&m.contains(document.activeElement);
+ var keep=document.activeElement&&['INPUT','SELECT'].indexOf(document.activeElement.tagName)>=0&&m.contains(document.activeElement);
  if(keep)return;               // don't redraw under someone typing
  if(locked&&page!=='settings'){m.innerHTML=pNotWarrig();return;}
  m.innerHTML=(p.warrig&&!p.api_ok?'<div class="pill bad" style="margin-bottom:12px">This printer runs a newer WarRig than the plugin knows. Update the plugin; changes are locked.</div>':'')+PAGES[page]();}
@@ -1767,6 +1829,15 @@ document.addEventListener('click',function(e){var b=e.target.closest('button,[da
   if(build()>=121&&bc>0&&bv>0){send({cmd:'set_conf',key:'tw_fan',value:bv});return;}   // (build 121) another level: no restart
   ask('Save the board fan setting?',build()>=121?'Klipper restarts to switch the board fan control on or off (about 30 seconds) - the BOX checks its slots again, like after any restart. Changing the level later needs no restart. If Klipper does not come back, the setting goes back at once.':'Klipper reads it only when it starts, so it restarts (about 30 seconds). If it does not come back, the setting goes back at once.',function(){send({cmd:'set_conf',key:'tw_fan',value:bv});},'Save');return;}
  var bdm=b.getAttribute('data-bdmat');if(bdm!==null){var hi2=document.getElementById('bdhours');if(hi2)bdHours=Math.max(1,Math.min(24,Number(hi2.value)||12));bdSel=Number(bdm);render();return;}
+ var choice=b.getAttribute('data-spool');if(choice!==null){
+ if(choice==='close'){editSpool=null;render();return;}
+ var s=P().materials;if(!s||!s.slots)return;
+ if(choice==='save'){var d=editSpool;if(!d||!s.materials[d.code])return;
+ var packet={cmd:'sync_slot',slot:d.slot,token:d.token,code:d.code,color:d.color,label:d.label,confirmed:true};
+ ask('Save '+spoolName(d.slot)+'?',(d.conflict?'Override the differing RFID assignment? ':'')+s.materials[d.code]+' · #'+d.color,function(){editSpool=null;send(packet);render();},'Save');return;}
+ var entry=s.slots[choice];if(!entry)return;
+ editSpool={slot:Number(choice),token:entry.token,code:entry.valid?entry.code:'',color:/^[0-9A-F]{6}$/.test(entry.color)?entry.color:'FFFFFF',label:entry.label||'',original:s.materials[entry.code]||'Unassigned',conflict:entry.conflict,grams:entry.grams};
+ render();return;}
  var ejs=b.getAttribute('data-eject');if(ejs!==null){var en=Number(ejs);ask('Eject S'+(en+1)+'?','The filament winds back into the box and the slot is cleared, ready for a new spool.',function(){send({cmd:'eject_slot',slot:en});},'Eject');return;}
  var skn=b.getAttribute('data-skipobj');if(skn!==null){ask('Skip '+b.getAttribute('data-num')+' · '+skn+'?','The other objects carry on. Can\'t be undone for this print.',function(){send({cmd:'skip_obj',name:skn});},'Skip');return;}
  var osn=b.getAttribute('data-objspeed');if(osn!==null){send({cmd:'obj_speed',name:osn,pct:Number(b.getAttribute('data-val'))});return;}
@@ -2446,6 +2517,10 @@ class Runtime:
             if cmd == "ext_feed":
                 t = self._need(r).ext_feed(msg.get("temp", 220), bool(msg.get("soft")))
                 return self._done("Heating to %d°C at the chute, then 80 mm is fed and flushed and it cools down." % t)
+            if cmd == "sync_slot":
+                answer = self._need(r).sync_slot(msg)
+                self._wake.set()
+                return self._done(answer)
             if cmd == "eject_slot":
                 n = self._need(r).eject_slot(msg.get("slot"))
                 self._wake.set()
