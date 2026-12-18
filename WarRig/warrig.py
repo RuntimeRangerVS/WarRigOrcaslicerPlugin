@@ -5,7 +5,7 @@
 # name = "WarRig"
 # description = "WarRig Firmware Mod for the QIDI Q2: the printer's WarRig options in a WarRig tab, a WarRig panel in Prepare, with this print's choices written into the G-code when you slice, and a read-back of what the printer used."
 # author = "RuntimeRangerVS"
-# version = "1.8.0"
+# version = "1.8.4"
 # ///
 """WarRig for OrcaSlicer.
 
@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-PLUGIN_VERSION = "1.8.0"
+PLUGIN_VERSION = "1.8.4"
 LINK_APIS = (1, 2)               # WarRig Link contract versions this plugin knows
 CLIENT_NAME = "slicer"
 
@@ -58,7 +58,8 @@ VARS = {
     "warrig_spoolman":    {"default": 1, "values": (0, 1)},                      # use Spoolman when Moonraker has it
     "warrig_fwretract":   {"default": 0, "values": (0, 1), "macros": 33},
     "warrig_skew_on":     {"default": 0, "values": (0, 1), "macros": 33},
-    "warrig_anti_ooze":   {"default": 0, "values": (0, 1), "macros": 74},     # Anti-ooze start: wait at the prime line
+    "warrig_anti_ooze":   {"default": 0, "values": (0, 1), "macros": 82},     # Anti-ooze start: wait at the prime line
+    "warrig_pa_auto":     {"default": 0, "values": (0, 1), "macros": 104},    # Measured PA (beta): K from the measured list at print start
     "warrig_motion":      {"default": 0, "values": tuple(range(32)), "macros": 76},   # Filament & movement, five switches (bits)
     "warrig_orca_slots":  {"default": 0, "values": (0, 1), "macros": 66},     # 1 = filament 1 = S1, 2 = S2 ... (WarRig profile)
     "warrig_cz_on":       {"default": 0, "values": (0, 1), "macros": 66},     # Chamber Z: follows the chamber heat (needs a kept test)
@@ -767,7 +768,7 @@ class WarRig:
              for k in ("warrig_skip_mesh", "warrig_smart_mesh", "warrig_fastprobe", "warrig_skip_ztilt",
                        "warrig_keep_load", "warrig_preheat", "warrig_fast", "warrig_anti_ooze", "warrig_chamber_pre",
                        "warrig_after", "warrig_runout", "warrig_skip_wipe", "warrig_ztilt_mode", "warrig_start_mode", "warrig_soak",
-                       "warrig_soft_cap", "warrig_fl_smooth", "warrig_fl_cool", "warrig_fl_textured")]
+                       "warrig_soft_cap", "warrig_fl_smooth", "warrig_fl_cool", "warrig_fl_textured", "warrig_pa_auto")]
         self.mr.gcode("\n".join(a[:8]))
         self.mr.gcode("\n".join(a[8:]))
         if _num(self.vars.get("warrig_quiet")) >= 1:
@@ -1520,8 +1521,8 @@ function head(t,s){return '<div class="title"><h1 class="h">'+t+'</h1><span clas
 function temp(l,a){if(!a)return '<div class="box"><div class="lab" style="margin:0">'+l+'</div><div class="big">–</div></div>';return '<div class="box"><div class="lab" style="margin:0">'+l+'</div><div class="big">'+a[0]+'°<small> / '+(a[1]||'off')+(a[1]?'°':'')+'</small></div></div>';}
 function mins(v){v=Number(v||0);var h=Math.floor(v/60),m=v%60;return (h<10?'0':'')+h+':'+(m<10?'0':'')+m;}
 function dur(s){s=Number(s||0);var h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?h+' h '+m+' min':m+' min';}
-var VARNAMES={warrig_fastprobe:['Bed mesh',{0:'Stock',1:'Area only',2:'Whole bed'}],warrig_skip_mesh:['Reuse bed mesh: Always'],warrig_smart_mesh:['Reuse bed mesh: If same'],warrig_skip_ztilt:['Z tilt: Skip'],warrig_keep_load:['Keep filament loaded'],warrig_preheat:['Preheat early'],warrig_fast:['Faster print start'],warrig_ztilt_mode:['Z tilt: Before nozzle clean'],warrig_soft_cap:['TPU speed',{0:'Off',50:'50%',70:'70%'}],warrig_soak:['Heat soak',{5:'5 min',10:'10 min',15:'15 min',20:'20 min',30:'30 min'}],warrig_fl_smooth:['First layer bed, smooth',{5:'+5 °C',10:'+10 °C'}],warrig_fl_cool:['First layer bed, cool',{5:'+5 °C',10:'+10 °C'}],warrig_fl_textured:['First layer bed, textured',{5:'+5 °C',10:'+10 °C'}],warrig_chamber_pre:['Chamber pre-heat'],warrig_after:['Leave filament in head',{1:'On',2:'Off'}],warrig_runout:['Runout sensor',{0:'Off',1:'On'}],warrig_quiet:['Quiet mode',{1:'70% speed',2:'Silent'}],warrig_fwretract:['Firmware retraction'],warrig_skew_on:['Skew correction'],warrig_anti_ooze:['Anti-ooze start'],warrig_motion:['Filament & movement switches'],warrig_orca_slots:['Slicer slots',{1:'Filament N = Slot N'}],warrig_cz_on:['Chamber Z'],warrig_plate_pick:['Build plate',{auto:'Auto',smooth:'Smooth',cool:'Cool',textured:'Textured'}]};
-var DEF={warrig_soak:0,warrig_fastprobe:0,warrig_skip_mesh:0,warrig_smart_mesh:0,warrig_skip_ztilt:0,warrig_keep_load:0,warrig_preheat:0,warrig_fast:0,warrig_skip_wipe:0,warrig_ztilt_mode:0,warrig_soft_cap:50,warrig_fl_smooth:0,warrig_fl_cool:0,warrig_fl_textured:0,warrig_chamber_pre:0,warrig_after:2,warrig_runout:1,warrig_quiet:0,warrig_fwretract:0,warrig_skew_on:0,warrig_anti_ooze:0,warrig_motion:0,warrig_orca_slots:0,warrig_cz_on:0,warrig_plate_pick:'auto'};
+var VARNAMES={warrig_fastprobe:['Bed mesh',{0:'Stock',1:'Area only',2:'Whole bed'}],warrig_skip_mesh:['Reuse bed mesh: Always'],warrig_smart_mesh:['Reuse bed mesh: If same'],warrig_skip_ztilt:['Z tilt: Skip'],warrig_keep_load:['Keep filament loaded'],warrig_preheat:['Preheat early'],warrig_fast:['Faster print start'],warrig_ztilt_mode:['Z tilt: Before nozzle clean'],warrig_soft_cap:['TPU speed',{0:'Off',50:'50%',70:'70%'}],warrig_soak:['Heat soak',{5:'5 min',10:'10 min',15:'15 min',20:'20 min',30:'30 min'}],warrig_fl_smooth:['First layer bed, smooth',{5:'+5 °C',10:'+10 °C'}],warrig_fl_cool:['First layer bed, cool',{5:'+5 °C',10:'+10 °C'}],warrig_fl_textured:['First layer bed, textured',{5:'+5 °C',10:'+10 °C'}],warrig_chamber_pre:['Chamber pre-heat'],warrig_after:['Leave filament in head',{1:'On',2:'Off'}],warrig_runout:['Runout sensor',{0:'Off',1:'On'}],warrig_quiet:['Quiet mode',{1:'70% speed',2:'Silent'}],warrig_fwretract:['Firmware retraction'],warrig_skew_on:['Skew correction'],warrig_anti_ooze:['Anti-ooze start'],warrig_pa_auto:['Measured PA'],warrig_motion:['Filament & movement switches'],warrig_orca_slots:['Slicer slots',{1:'Filament N = Slot N'}],warrig_cz_on:['Chamber Z'],warrig_plate_pick:['Build plate',{auto:'Auto',smooth:'Smooth',cool:'Cool',textured:'Textured'}]};
+var DEF={warrig_soak:0,warrig_fastprobe:0,warrig_skip_mesh:0,warrig_smart_mesh:0,warrig_skip_ztilt:0,warrig_keep_load:0,warrig_preheat:0,warrig_fast:0,warrig_skip_wipe:0,warrig_ztilt_mode:0,warrig_soft_cap:50,warrig_fl_smooth:0,warrig_fl_cool:0,warrig_fl_textured:0,warrig_chamber_pre:0,warrig_after:2,warrig_runout:1,warrig_quiet:0,warrig_fwretract:0,warrig_skew_on:0,warrig_anti_ooze:0,warrig_pa_auto:0,warrig_motion:0,warrig_orca_slots:0,warrig_cz_on:0,warrig_plate_pick:'auto'};
 
 // ---------------------------------------------------------------- pages
 function pOverview(){
@@ -1606,7 +1607,7 @@ function pStart(){var d=busy(),h=head('Before print','Printer defaults for every
  else h+=row('Keep filament loaded','Skips the reload and flush when the right slot is already in the head',swVar('warrig_keep_load'));
  var fs=Number(V('warrig_fast'))===1;
  h+=row('Faster print start','Quicker heating and homing, and no nozzle wipe when nothing was loaded. Off = factory timings.',sw(fs,'data-var="warrig_faststart" data-val="'+(fs?0:1)+'"'));
- h+=row('Anti-ooze start',mac()&&mac()<74?'Needs the newest WarRig print macros':'On: the nozzle waits at the prime line while it heats, so no ooze lands on the print. Off: waits above the bed (stock). Changes the start mode to Custom.',swVar('warrig_anti_ooze',busy()||(mac()&&mac()<74)));
+ h+=row('Anti-ooze start',mac()&&mac()<82?'Needs the newest WarRig print macros':'On: the nozzle waits at the prime line while it heats, so no ooze lands on the print. Off: waits above the bed (stock). Changes the start mode to Custom.',swVar('warrig_anti_ooze',busy()||(mac()&&mac()<82)));
  h+=row('Preheat early','Heats the bed while the Start print page is open on the screen',swVar('warrig_preheat'));
  h+=row('Heat soak',mac()&&mac()<44?'Needs the newest WarRig print macros':'Waits with a hot chamber before probing - only prints that heat the chamber (ABS, ASA, PC, PA). Off = prints as soon as it is hot (stock).',segVar('warrig_soak',[[0,'Off'],[5,'5 min'],[10,'10'],[15,'15'],[20,'20'],[30,'30']]));
  h+='</div></div><div class="cola">'+legend()+meshBox();
@@ -1622,6 +1623,7 @@ function pDuring(){var h=head('During print','Printer defaults. Off = like stock
  h+=row('TPU speed','TPU, TPE and PEBA slow down by themselves. Off = the slicer\'s speed.',segVar('warrig_soft_cap',[[50,'50%'],[70,'70%'],[0,'Off']]));
  h+=row('Timelapse',hasC('timelapse')||build()>=58?'The printer\'s own timelapse, for every print':'Needs a newer WarRig on the printer',swConf('timelapse',0,build()&&build()<58));
  h+=row('Chamber pre-heat','For beds of 90 °C and more when the file asks for no chamber heat',segVar('warrig_chamber_pre',[[0,'Off'],[45,'45°'],[50,'50°'],[55,'55°'],[60,'60°']]));
+ h+=row('Measured PA <span class="sub" style="font-weight:700">BETA</span>',mac()&&mac()<104?'Needs the newest WarRig print macros':'On: at print start the printer uses the pressure advance measured for this material and temperature (Toolbox &gt; Tuning &gt; Pressure advance &gt; Measure). Off: the slicer\'s value.',swVar('warrig_pa_auto',mac()&&mac()<104));
  h+='</div><div class="lab">Input shaper'+TP+'</div>'+shaperBox();
  h+='</div><div class="cola">'+legend()+palBox()+'</div></div>';return h;}
 function palBox(){if(mac()&&mac()<66)return '';var l=(P().status||{}).pause_at||[];
@@ -1681,10 +1683,25 @@ function pBox(){var b=P().box||{},h=head('Filament &amp; BOX','Live from the pri
   h+='<div class="box"><div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><div class="h" style="font-size:18px">External spool</div><div class="sub" style="margin-top:2px">Feed &amp; flush: push the filament into the head first, it feeds and flushes at the chute. Pull back: heats to '+xtemp+'°C and pulls the filament 100 mm back out of the extruder gears, no cut'+(xsoft?', slowly for TPU':'')+'. Then pull it out of the top by hand. Also for a cold pull.</div></div><div style="display:flex;flex-direction:column;gap:6px"><button class="btn" data-act="extfeed" data-temp="'+xtemp+'" data-soft="'+(xsoft?1:0)+'"'+(xbusy?' disabled':'')+'>Feed &amp; flush</button><button class="btn" data-act="extretract" data-temp="'+xtemp+'" data-soft="'+(xsoft?1:0)+'"'+(xbusy?' disabled':'')+'>Pull back</button></div></div></div>';}
  if(mac()>=65){var esl=((P().box||{}).slots||[]).filter(function(s){return s.slot<16&&s.state>=1;});if(esl.length)h+='<div class="box"><div class="h" style="font-size:18px">Eject a slot</div><div class="sub" style="margin:2px 0 8px">Winds the filament back into the box and clears the slot (colour, material, weight), ready for a new spool.</div><div style="display:flex;gap:6px;flex-wrap:wrap">'+esl.map(function(s){return '<button class="btn" data-eject="'+s.slot+'"'+(busy()?' disabled':'')+'><span style="display:inline-block;width:10px;height:10px;border-radius:5px;background:'+esc(s.color||'#888')+';margin-right:6px"></span>S'+(s.slot+1)+'</button>';}).join('')+'</div></div>';}
  var f=S.plugin.filaments||[],sl=(b.slots||[]).filter(function(s){return s.slot<16||(s.slot===16&&s.material);});
- h+='<div class="box"><div class="h" style="font-size:18px">Match to Orca filaments</div><div class="sub" style="margin:2px 0 8px">Pick the filaments in Prepare. The slot for each colour can be sent with the print from the WarRig panel.</div><table><tr><th>Orca filament</th><th>Best BOX match</th><th>Status</th></tr>';
- f.forEach(function(x,i){var best=null;sl.forEach(function(s){if(s.state<1&&s.slot!==16)return;var st=String(s.type||s.material||'').toUpperCase(),sm=st&&String(x.type||'').toUpperCase()===st;var sc=(s.color||'').toUpperCase()===(x.color||'').toUpperCase();var score=(sm?2:0)+(sc?1:0);if(score&&(!best||score>best.score))best={s:s,score:score};});
-  h+='<tr><td><span class="dot" style="display:inline-block;width:12px;height:12px;vertical-align:-1px;border-width:1px;background:'+esc(x.color)+'"></span> '+(i+1)+' · '+esc(x.name)+'</td><td>'+(best?(best.s.slot===16?'EXT':'S'+(best.s.slot+1))+' · '+esc(best.s.name||best.s.material):'—')+'</td><td>'+(!best?'<span style="color:var(--tt);font-weight:600">Not in the BOX</span>':best.score===3?'<span style="color:var(--ok);font-weight:600">Matches</span>':'<span style="color:var(--tt);font-weight:600">'+(best.score===2?'Colour differs':'Material differs')+'</span>')+'</td></tr>';});
+ var diff=[];
+ h+='<div class="box"><div style="display:flex;align-items:center;gap:10px"><div class="h" style="font-size:18px;flex:1">Match to Orca filaments</div>@@SYNC@@</div><div class="sub" style="margin:2px 0 8px">Auto matches the material first. Colour can resolve a tie. Choose a slot in the WarRig panel to resolve multiple matches or change materials.</div><table><tr><th>Orca filament</th><th>Best BOX match</th><th>Status</th></tr>';
+ f.forEach(function(x,i){var best=null,tied=false,pick=(S.plugin.slot_map||{})[String(i)];
+  var ft=String(x.type||'').trim().toUpperCase(),fc=String(x.color||'').trim().toUpperCase();
+  sl.forEach(function(s){
+   if(s.slot!==16&&!(s.state>=1))return;
+   var st=String(s.type||s.material||'').trim().toUpperCase();
+   if(!st||['UNKNOWN','NONE','NULL','0','1'].indexOf(st)>=0)return;
+   if(pick!=null?pick!==s.slot:st!==ft)return;
+   var sc=/^#[A-F0-9]{6}$/.test(fc)&&String(s.color||'').trim().toUpperCase()===fc;
+   var score=(ft===st?2:0)+(sc?1:0);
+   if(!best||score>best.score){best={s:s,score:score};tied=false;}
+   else if(score===best.score)tied=true;
+  });
+  if(tied)best=null;
+  if(best&&best.score<3&&(best.score<2||/^#[A-F0-9]{6}$/i.test(best.s.color||'')))diff.push((i+1)+': '+(best.score===2?'colour':'material')+' from '+(best.s.slot===16?'EXT':'S'+(best.s.slot+1)));
+  h+='<tr><td><span class="dot" style="display:inline-block;width:12px;height:12px;vertical-align:-1px;border-width:1px;background:'+esc(x.color)+'"></span> '+(i+1)+' · '+esc(x.name)+'</td><td>'+(best?(best.s.slot===16?'EXT':'S'+(best.s.slot+1))+' · '+esc(best.s.name||best.s.material):'—')+'</td><td>'+(!best?'<span style="color:var(--tt);font-weight:600">'+(tied?'Multiple matches - choose a slot':'No matching slot')+'</span>':best.score===3?'<span style="color:var(--ok);font-weight:600">Matches</span>':'<span style="color:var(--tt);font-weight:600">'+(best.score===2?'Colour differs':'Material differs')+'</span>')+'</td></tr>';});
  if(!f.length)h+='<tr><td colspan="3" class="sub">Open Prepare once so the plugin can see your filaments.</td></tr>';
+ h=h.replace('@@SYNC@@',f.length&&sl.length?'<button class="btn" data-act="boxsync" data-diff="'+esc(diff.join('\n'))+'"'+(diff.length?'':' disabled')+'>Sync from box</button>':'');
  h+='</table></div><div class="lab">Options</div><div class="card">'+row('Turn spools while drying','Only runs with every slot unloaded',swConf('dry_roll',0))
  +row('Track spool weight','Keeps the grams left on each spool: set it once on the printer (Filament &gt; Edit slot), then every print takes off what it used',swVar('warrig_spool_track'))
  +row('Spoolman','When Moonraker has Spoolman, a linked slot takes its weight from Spoolman and books what each print used',swVar('warrig_spoolman'))
@@ -1854,6 +1871,7 @@ document.addEventListener('click',function(e){var b=e.target.closest('button,[da
  if(a==='extfeed'){var ft=Number(b.getAttribute('data-temp')),fs2=Number(b.getAttribute('data-soft'));ask('Feed and flush the external spool?','The head goes to the chute and heats to '+ft+'°C, then 80 mm is fed and flushed and it cools down. Push the filament into the head first.',function(){send({cmd:'ext_feed',temp:ft,soft:fs2});},'Feed');return;}
  if(a==='bdstart'){var hrs=Math.max(1,Math.min(24,Number((document.getElementById('bdhours')||{}).value)||12)),m0=BDRY[bdSel];bdHours=hrs;ask('Dry '+m0[0]+' on the bed?','Bed '+m0[1]+'°, chamber '+m0[2]+'° for '+hrs+' h. Put the spool on the bed and close the door.',function(){send({cmd:'bed_dry',mat:m0[0],bed:m0[1],chamber:m0[2],hours:hrs});},'Start');return;}
  if(a==='palset'||a==='palclr'){var pv=a==='palclr'?'':String((document.getElementById('palin')||{}).value||''),pl2=pv.split(/[ ,;]+/).filter(function(x){return x;}).map(Number);if(pl2.some(function(x){return !(x>=1&&x<=9999&&x===Math.floor(x));})){toast('Layers are whole numbers, like 72, 110',true);return;}if(pl2.length>5){toast('Up to 5 layers',true);return;}send({cmd:'pause_at',layers:pl2});return;}
+ if(a==='boxsync'){ask('Sync filaments from the box?','Changes in Prepare, filament '+String(b.getAttribute('data-diff')||'').split('\n').join('; filament ')+'. Only filaments that differ change; your saved profiles are not changed.',function(){send({cmd:'box_sync'});},'Sync');return;}
  if(a==='bdadd'){send({cmd:'bed_dry_add'});return;}
  if(a==='bdstop'){ask('Stop drying?','The bed and chamber heaters go off.',function(){send({cmd:'bed_dry_stop'});},'Stop');return;}
  if(a==='extretract'){var xt2=Number(b.getAttribute('data-temp')),xs2=Number(b.getAttribute('data-soft'));ask('Pull back the external spool?','The nozzle heats to '+xt2+'°C, then the filament is pulled 100 mm back out of the gears. Pull it out of the top by hand when the printer says so.',function(){send({cmd:'ext_retract',temp:xt2,soft:xs2});},'Pull back');return;}
@@ -1993,6 +2011,7 @@ import orca
 CAP_TAB = "WarRig"
 CAP_STEP = "WarRig print start"
 CAP_PANEL = "WarRig panel"
+CAP_SYNC = "WarRig sync filaments from box"
 
 
 def _plugin_dir():
@@ -2606,6 +2625,8 @@ class Runtime:
                     m[str(int(msg.get("tool")))] = int(msg.get("slot"))
                 self.state.save()
                 return self._done("")
+            if cmd == "box_sync":
+                return self._box_sync(r)
             if cmd == "setup":
                 return self._done(orca_setup(), True)
             if cmd == "open_panel":
@@ -2626,6 +2647,31 @@ class Runtime:
         if r is None:
             raise LinkError("Add your printer's address first (Plugin settings).")
         return r
+
+    def _box_sync(self, r, worker=False):
+        printer = self.poll(0)
+        if not ((printer or {}).get("box") or {}).get("slots"):
+            raise LinkError("No BOX slots from the printer yet. Refresh.")
+        plan, can_colour = box_sync_plan(printer, self.state.data.get("slot_map") or {})
+        missing = ["filament %d (no %s preset for this printer)" % (c["n"], c["missing"]) for c in plan if c.get("missing")]
+        missing += ["filament %d (several %s presets fit - pick one in Prepare)" % (c["n"], c["several"]) for c in plan if c.get("several")]
+        todo = [c for c in plan if c.get("to") or c.get("color")]
+        if not todo:
+            return self._done("Nothing to change." + (" Skipped " + ", ".join(missing) + "." if missing else ""))
+        done, failed = box_sync_apply(todo)
+        if failed and not done and not worker:
+            self.state.data["box_sync_pending"] = int(time.time())
+            self.state.save()
+            raise LinkError("OrcaSlicer only lets plugins change filaments from its Plugins menu: open Plugins, "
+                            "pick \"%s\" and press Run." % CAP_SYNC)
+        msg = "Synced from the box: filament " + "; ".join(done) + "." if done else "Nothing changed."
+        if failed:
+            msg += " Not changed: " + ", ".join("filament %d (%s)" % f for f in failed) + "."
+        if missing:
+            msg += " Skipped " + ", ".join(missing) + "."
+        if done and not can_colour:
+            msg += " Check the colours in Prepare: this OrcaSlicer can't set them from a plugin."
+        return self._done(msg, not failed)
 
     def _done(self, msg, ok=True):
         self.last_t = 0.0          # read fresh straight away
@@ -2935,6 +2981,140 @@ def orca_view():
     }
 
 
+def _norm_col(c):
+    c = str(c or "").strip().upper()
+    return c if re.fullmatch("#[0-9A-F]{6}", c) else ""
+
+
+def _box_match(f, slots, selected=None):
+    """Only an explicit slot selection may change material. Never break a tie by order."""
+    ft = str(f.get("type") or "").strip().upper()
+    fc = _norm_col(f.get("color"))
+    best = []
+    for s in slots:
+        st = str(s.get("type") or s.get("material") or "").strip().upper()
+        if not st or st in ("UNKNOWN", "NONE", "NULL", "0", "1"):
+            continue
+        if selected is not None:
+            if selected != s.get("slot"):
+                continue
+        elif st != ft:
+            continue
+        score = (2 if st == ft else 0) + int(bool(fc and _norm_col(s.get("color")) == fc))
+        if not best or score > best[0][1]:
+            best = [(s, score)]
+        elif score == best[0][1]:
+            best.append((s, score))
+    return best[0] if len(best) == 1 else None
+
+
+def _preset_type(pr):
+    try:
+        v = pr.config_value("filament_type")
+    except Exception:
+        return ""
+    v = parse_strings(str(v)) if v is not None else []
+    return str(v[0] if v else "").strip().upper()
+
+
+AMBIGUOUS = "\x00several"       # _pick_preset: more than one preset fits equally well
+
+
+def _pick_preset(pb, current, want_type, box_name):
+    """A filament preset OrcaSlicer offers for this printer with the BOX slot's material:
+    the BOX filament's own name first, then the current one's maker with the new material, then Generic."""
+    want = want_type.upper()
+    found = []
+    try:
+        col = pb.filaments
+        for i in range(col.size()):
+            pr = col.preset(i)
+            try:
+                if not pr.is_visible or not pr.is_compatible:
+                    continue
+            except Exception:
+                continue
+            if _preset_type(pr) == want:
+                found.append(str(pr.name))
+    except Exception:
+        return ""
+    if not found:
+        return ""
+    cur = str(current or "")
+    maker, _, tail = cur.partition(" ")
+    rest = cur.split(" @", 1)[1] if " @" in cur else ""
+    tries = []
+    if box_name:
+        tries.append(lambda n: n.lower().startswith(box_name.lower() + " @") or n.lower() == box_name.lower())
+    if maker and rest:
+        tries.append(lambda n: n.lower() == ("%s %s @%s" % (maker, want_type, rest)).lower())
+    if rest:
+        tries.append(lambda n: n.lower() == ("generic %s @%s" % (want_type, rest)).lower())
+    tries.append(lambda n: n.lower().startswith("generic %s" % want_type.lower()))
+    # (1.8.3) several presets in one step: the plain one wins ("Generic PLA" / "Generic PLA @<printer>" over "Generic
+    # PLA Silk ..."); still several after that: none is picked (never the first by order), and Sync says so
+    plain = lambda n: n.split(" @", 1)[0].strip().lower()
+    for t in tries:
+        options = [n for n in found if t(n)]
+        if len(options) > 1:
+            base = [n for n in options if plain(n) in (box_name.lower(), "generic %s" % want_type.lower(),
+                                                        ("%s %s" % (maker, want_type)).lower())]
+            options = base if base else options
+        if options:
+            return options[0] if len(options) == 1 else AMBIGUOUS
+    return ""
+
+
+def box_sync_plan(printer, slot_map=None):
+    """What Sync from box would change: Orca slot number (1-based), preset and colour."""
+    pb = _pb()
+    view = orca_view()
+    fil = view.get("filaments") or []
+    box = (printer or {}).get("box") or {}
+    slots = [s for s in box.get("slots") or [] if isinstance(s, dict) and
+             ((s.get("slot", 99) < 16 and s.get("state", 0) >= 1) or (s.get("slot") == 16 and s.get("material")))]
+    can_colour = hasattr(orca.host.preset.filament, "set_slot_color")
+    plan = []
+    for i, f in enumerate(fil):
+        best = _box_match(f, slots, (slot_map or {}).get(str(i)))
+        if not best:
+            continue
+        s, score = best
+        item = {"n": i + 1, "slot": "EXT" if s.get("slot") == 16 else "S%d" % (s.get("slot", 0) + 1),
+                "from": f.get("name", ""), "to": "", "color": ""}
+        if score < 2:
+            want = str(s.get("type") or s.get("material") or "")
+            item["to"] = _pick_preset(pb, f.get("name"), want, str(s.get("name") or "")) if pb else ""
+            if item["to"] == AMBIGUOUS:
+                item["to"], item["several"] = "", want
+            item["missing"] = "" if item["to"] or item.get("several") else want
+        colour = _norm_col(s.get("color"))
+        if not item.get("missing") and colour and colour != _norm_col(f.get("color")) and can_colour:
+            item["color"] = colour
+        if not item["to"] and item.get("several"):
+            item["color"] = ""                  # the material is not changed, so neither is the colour
+        if item["to"] or item["color"] or item.get("missing") or item.get("several"):
+            plan.append(item)
+    return plan, can_colour
+
+
+def box_sync_apply(plan):
+    """Only works on OrcaSlicer's Script worker (Plugins menu), like every filament change."""
+    F = orca.host.preset.filament
+    done, failed = [], []
+    for c in plan:
+        try:
+            if c.get("to"):
+                F.begin_update(slot_number=c["n"], preset_name=c["to"]).commit()
+            if c.get("color"):
+                F.set_slot_color(c["n"], [c["color"]])
+            if c.get("to") or c.get("color"):
+                done.append("%d: %s" % (c["n"], c.get("to") or c["color"]))
+        except Exception as e:
+            failed.append((c["n"], str(e)))
+    return done, failed
+
+
 def write_texture():
     try:
         with open(TEXTURE_PATH, "wb") as f:
@@ -3151,12 +3331,28 @@ class WarRigPanel(orca.script.ScriptPluginCapabilityBase):
         return orca.ExecutionResult.success("WarRig panel opened in Prepare.")
 
 
+class WarRigBoxSync(orca.script.ScriptPluginCapabilityBase):
+    def get_name(self):
+        return CAP_SYNC
+
+    def execute(self):
+        rt = runtime()
+        try:
+            res = rt._box_sync(rt.rig(), worker=True)
+        except LinkError as e:
+            return orca.ExecutionResult.success(str(e))
+        except Exception as e:
+            return orca.ExecutionResult.success("Sync from box failed: %s" % e)
+        return orca.ExecutionResult.success(res.get("msg", ""))
+
+
 @orca.plugin
 class WarRigPlugin(orca.base):
     def register_capabilities(self):
         orca.register_capability(WarRigTab)
         orca.register_capability(WarRigStep)
         orca.register_capability(WarRigPanel)
+        orca.register_capability(WarRigBoxSync)
         st = StateFile(STATE_PATH).data
         origin = normalize_host(st.get("host", ""))[1]
         # every printer address used before, so switching printers in OrcaSlicer needs no restart
