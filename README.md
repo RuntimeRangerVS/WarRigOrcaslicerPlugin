@@ -4,8 +4,8 @@
 
 <p align="center">
   <a href="https://github.com/RuntimeRangerVS/WarRigOrcaslicerPlugin/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/RuntimeRangerVS/WarRigOrcaslicerPlugin?label=download&color=ff7a12"></a>
-  <img alt="Plugin" src="https://img.shields.io/badge/plugin-1.8.4-ff7a12">
-  <img alt="Printer" src="https://img.shields.io/badge/printer-QIDI%20Q2-ff7a12">
+  <img alt="Plugin" src="https://img.shields.io/badge/plugin-1.8.5-ff7a12">
+  <img alt="Printer" src="https://img.shields.io/badge/printer-QIDI%20Q2%20%2F%20Q2C-ff7a12">
   <img alt="OrcaSlicer" src="https://img.shields.io/badge/OrcaSlicer-2.5%20or%20newer-555">
   <img alt="WarRig" src="https://img.shields.io/badge/WarRig-V1.4-555">
   <img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0-555">
@@ -13,7 +13,7 @@
 
 # WarRig for OrcaSlicer
 
-An OrcaSlicer plugin for a QIDI Q2 running the
+An OrcaSlicer plugin for a QIDI Q2 or Q2C running the
 [WarRig Firmware Mod](https://github.com/RuntimeRangerVS/WarRig-Firmware-QidiQ2-). It puts every WarRig printer
 option inside OrcaSlicer in its own **WarRig** tab, shows the print live - objects, BOX slots and the external spool -
 and adds a **WarRig panel** in Prepare for the choices of a single print.
@@ -32,7 +32,7 @@ left exactly as OrcaSlicer makes it.
 
 ## Contents
 
-- [What's new in 1.8.4](#whats-new-in-184)
+- [What's new in 1.8.5](#whats-new-in-185)
 - [Install](#install)
 - [Connect to your printer](#connect-to-your-printer)
 - [Set up OrcaSlicer](#set-up-orcaslicer)
@@ -48,29 +48,28 @@ left exactly as OrcaSlicer makes it.
 
 ---
 
-## What's new in 1.8.4
+## What's new in 1.8.5
 
-Matched to the newest WarRig.
+Matched to the newest WarRig, which now also runs on the **QIDI Q2C**.
 
-- **Sync from box** (Filament & BOX) - sets the filaments in Prepare to the material of their BOX slot, after asking
-  first. Your saved profiles are not changed. If OrcaSlicer asks for it, run it from **Plugins > WarRig sync filaments
-  from box** instead. OrcaSlicer can't set a filament's colour from a plugin yet, so check the colours in Prepare.
-- **Stricter matching** - a filament only matches slots of the same material; colour only decides between those.
-  When two slots match equally, pick the slot in the WarRig panel. Only a picked slot can change the material.
-- When several presets fit a material, the plain one is used (Generic PLA over Generic PLA Silk); if that still
-  leaves more than one, the filament is skipped and you pick it in Prepare.
-- **Measured PA** (During print, beta) - the printer uses the pressure advance measured for the material and
-  temperature at print start. Turn everything off now switches it off too.
-- Anti-ooze start now checks for the print macros it needs.
+The Q2C has no chamber heater, so on a Q2C the plugin hides what the printer screen hides:
+
+- **Overview** - no chamber temperature.
+- **Before print and During print** - no heat soak or chamber pre-heat.
+- **Presets & night mode** - no chamber column, and Dry on the bed uses the bed only.
+- **Air system** - the third mode is Circulation instead of Heating, with no exhaust fan or chamber row.
+- **Tuning results** - no Chamber Z.
+
+Chamber settings are also refused on a Q2C, so they can't be switched on by mistake. Nothing changes on a Q2.
 
 ---
 
 ## Install
 
-Plugin 1.8.4 is made for the newest WarRig. You need a QIDI Q2 running WarRig,
+Plugin 1.8.5 is made for the newest WarRig. You need a QIDI Q2 or Q2C running WarRig,
 OrcaSlicer 2.5 or newer, and the printer and PC on the same home network.
 
-1. Download **WarRig_OrcaPlugin.zip** (plugin 1.8.4) from the
+1. Download **WarRig_OrcaPlugin.zip** (plugin 1.8.5) from the
    [latest release](https://github.com/RuntimeRangerVS/WarRigOrcaslicerPlugin/releases/latest)
    (or [download/WarRig_OrcaPlugin.zip](download/WarRig_OrcaPlugin.zip)).
 2. In OrcaSlicer open **Plugins** > **Install local plugin** and pick the zip - or close OrcaSlicer and unzip it so
@@ -93,7 +92,7 @@ The plugin follows the printer picked in OrcaSlicer and reads the addresses save
 also type the address in **Plugin settings**; that stops the following until you press **Use Orca's**. The first time
 it meets a new address OrcaSlicer asks whether WarRig may reach it - say yes.
 
-OrcaSlicer's "access code" window is for other printer brands. On a Q2 with WarRig, use **Octo/Klipper** as above.
+OrcaSlicer's "access code" window is for other printer brands. On a Q2 or Q2C with WarRig, use **Octo/Klipper** as above.
 
 **Access code** - when the printer has its access code switched on (Settings > Network on the printer), type the code
 in Plugin settings > **Access code** (for example `WR-4TC7`). The plugin keeps the printer's key and puts it in
