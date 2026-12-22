@@ -13,266 +13,121 @@
 
 # WarRig for OrcaSlicer
 
-An OrcaSlicer plugin for a QIDI Q2 or Q2C running the
-[WarRig Firmware Mod](https://github.com/RuntimeRangerVS/WarRig-Firmware-QidiQ2-). It puts every WarRig printer
-option inside OrcaSlicer in its own **WarRig** tab, shows the print live - objects, BOX slots and the external spool -
-and adds a **WarRig panel** in Prepare for the choices of a single print.
+Every option of the [WarRig Firmware Mod](https://github.com/RuntimeRangerVS/WarRig-Firmware-QidiQ2-) inside
+OrcaSlicer, for the QIDI Q2 and Q2C: a **WarRig** tab with the live print, objects and BOX, and a **WarRig panel** in
+Prepare for the choices of a single print. Settings are shared with the printer screen and WarRig Companion.
 
-Nothing is kept twice. The plugin reads and writes the printer's own WarRig settings, so a switch changed in
-OrcaSlicer changes on the printer screen and in WarRig Companion too, and the other way round.
-
-**On a printer that isn't running WarRig, or is on the stock screen, the plugin changes nothing** and the G-code is
-left exactly as OrcaSlicer makes it.
-
-> **WarRig is unofficial.** It is not made, endorsed or supported by QIDI or by the OrcaSlicer team. Use it at your
-> own risk - the developer takes no responsibility for damage to your printer or anything else (see
-> [Disclaimer](#disclaimer)).
-
----
-
-## Contents
-
-- [What's new in 1.8.6](#whats-new-in-186)
-- [Install](#install)
-- [Connect to your printer](#connect-to-your-printer)
-- [Set up OrcaSlicer](#set-up-orcaslicer)
-- [The WarRig tab](#the-warrig-tab)
-- [The WarRig panel in Prepare](#the-warrig-panel-in-prepare)
-- [When you slice](#when-you-slice)
-- [Where each option lives](#where-each-option-lives)
-- [How it talks to the printer](#how-it-talks-to-the-printer)
-- [Safety](#safety)
-- [FAQ](#faq)
-- [License](#license)
-- [Disclaimer](#disclaimer)
-
----
+> **Unofficial.** Not made, endorsed or supported by QIDI or the OrcaSlicer team. Use it at your own risk - see the
+> [Disclaimer](#disclaimer). On a printer without WarRig, or on the stock screen, the plugin changes nothing.
 
 ## What's new in 1.8.6
 
-Matched to the newest WarRig.
-
-- **Material Z offsets** (Before print) - PLA, PETG, TPU, ABS / ASA and PA / PC each have their own Z offset, shared
-  with the printer screen. Add others from the list, such as PLA Silk or PETG-CF, and remove them again.
-- The offset is added to the plate's offset when the next print starts. The first material of the print counts.
-- **Plate Z offsets** now have the same limit as the printer screen, -0.2 to +0.2 mm (it was 0.5). If you set a plate
-  beyond that before, check it once: the old value stays saved on the printer until you change it.
-
-Material Z offsets need WarRig's print macros revision 109. On the printer: Settings > Updates > Re-install print macros.
-
----
+- **Material Z offsets** (Before print) - PLA, PETG, TPU, ABS / ASA and PA / PC each have their own, and you can add
+  others such as PLA Silk or PETG-CF. Added to the plate's offset at print start; the first material of the print
+  counts. Needs print macros 109 (on the printer: Settings > Updates > Re-install print macros).
+- **Plate Z offsets** are now limited to -0.2 to +0.2 mm, like the printer screen (was 0.5). If you set a plate beyond
+  that before, check it: the old value stays saved until you change it.
 
 ## Install
 
-Plugin 1.8.6 is made for the newest WarRig. You need a QIDI Q2 or Q2C running WarRig,
-OrcaSlicer 2.5 or newer, and the printer and PC on the same home network.
+You need a Q2 or Q2C with the newest WarRig, OrcaSlicer 2.5 or newer, and both on the same home network.
 
 1. Download **WarRig_OrcaPlugin.zip** (plugin 1.8.6) from the
    [latest release](https://github.com/RuntimeRangerVS/WarRigOrcaslicerPlugin/releases/latest)
-   (or [download/WarRig_OrcaPlugin.zip](download/WarRig_OrcaPlugin.zip)).
-2. In OrcaSlicer open **Plugins** > **Install local plugin** and pick the zip - or close OrcaSlicer and unzip it so
-   the `WarRig` folder (with `warrig.py`) is in `%APPDATA%\OrcaSlicer\orca_plugins\`.
-3. Start OrcaSlicer and say **Yes** when it asks whether WarRig may reach your printer and GitHub (for updates), run
-   in the background and save your profiles.
-4. Open the **WarRig** tab. If it isn't there, switch the plugin on in the Plugins window.
+   or [here](download/WarRig_OrcaPlugin.zip).
+2. In OrcaSlicer: **Plugins** > **Install local plugin**, pick the zip. Or unzip it so the `WarRig` folder is in
+   `%APPDATA%\OrcaSlicer\orca_plugins\`.
+3. Start OrcaSlicer and say **Yes** when it asks for access. No WarRig tab? Switch the plugin on in the Plugins window.
+4. **Connect:** Wi-Fi icon next to the printer in Prepare > **Octo/Klipper** > the printer's address, for example
+   `192.168.0.66`.
+5. **Access code on?** Type it in WarRig > Plugin settings > **Access code**.
+6. **Set up:** WarRig > Plugin settings > **Set up** adds the start G-code, the WR plate, the print start step and
+   object labels to your profiles. Save a built-in profile as your own first.
 
-After that the plugin keeps itself up to date: once a day it looks for a newer release and asks before installing.
-Your settings are kept.
-
-## Connect to your printer
-
-The plugin uses the printer address from OrcaSlicer:
-
-1. Click the **Wi-Fi icon** next to the printer in Prepare.
-2. Pick **Octo/Klipper**, type the printer's address (for example `192.168.0.66`) and press **OK**.
-
-The plugin follows the printer picked in OrcaSlicer and reads the addresses saved in your printer profiles. You can
-also type the address in **Plugin settings**; that stops the following until you press **Use Orca's**. The first time
-it meets a new address OrcaSlicer asks whether WarRig may reach it - say yes.
-
-OrcaSlicer's "access code" window is for other printer brands. On a Q2 or Q2C with WarRig, use **Octo/Klipper** as above.
-
-**Access code** - when the printer has its access code switched on (Settings > Network on the printer), type the code
-in Plugin settings > **Access code** (for example `WR-4TC7`). The plugin keeps the printer's key and puts it in
-OrcaSlicer's API Key box too, so the Print button keeps working. New code on the printer = enter the new one.
-
-## Set up OrcaSlicer
-
-WarRig tab > **Plugin settings** > **Set up**:
-
-- **Printer profile** - WarRig's start G-code (`PRINT_START` with the plate temperatures) and the WR build plate.
-- **Process profile** - the **WarRig print start** step and object labels (Skip, speed per object and the print-area
-  bed mesh need them).
-
-When they are your own profiles, Set up saves the change straight away. A built-in profile can't be changed: save it as
-your own profile in OrcaSlicer first. The checks under Set up turn green when everything is in place.
-
-<p align="center"><img src="docs/images/plugin_settings.png" alt="Plugin settings" width="100%"></p>
+The plugin looks for a new release once a day and asks before installing it.
 
 ## The WarRig tab
 
-The pages follow Print options on the printer screen, with the same names and the same defaults: every change to how a
-print runs is off until you switch it on.
-
-### Overview
-
-The print with Pause and Stop (Stop asks twice), the **objects map** with speed per object and **Skip**, nozzle / bed /
-chamber, the **BOX** with grams left on each spool and the **EXT** spool, what is switched on, the last print and the
-versions, and the printer's weekly **health report**. During the print start it also shows a **filament change** (S1 → S3, changing, flushing), the **bed
-cooling** wait and heat soak.
-
 <p align="center"><img src="docs/images/overview.png" alt="Overview" width="100%"></p>
 
-### Before print
-
-Setup (A, B, C or your own) and start mode as picked on the printer, build plate, bed mesh (Stock / Area only / Whole
-bed), reuse bed mesh (No / If same / Always), Z tilt (Every print / Before nozzle clean / Skip), faster probing moves,
-**keep filament in head**, faster print start, **anti-ooze start**, preheat early, heat soak, the Z offset and first-layer bed boost for each plate, a **Z offset for each material**, and a
-**bed mesh map** of the saved mesh.
-
-<p align="center"><img src="docs/images/print_start.png" alt="Before print" width="100%"></p>
-
-### During print
-
-Quiet mode (Off / 70% speed / Silent), runout sensor, power-loss resume, TPU speed, timelapse, chamber pre-heat,
-**pause at layer**, **measured PA** and the saved input shaper result.
-
-<p align="center"><img src="docs/images/printing_after.png" alt="During print" width="100%"></p>
-
-<table>
-<tr>
-<td width="50%"><b>After print</b> - keep filament in head, light off after the print, <b>clean air</b>, <b>auto power off</b> and <b>part ready alert</b>.<br><img src="docs/images/after_print.png" alt="After print"></td>
-<td width="50%"><b>Air system</b> - Auto, Cooling, Heating and Off like Control > Air system on the screen, with every fan's live speed (board fan included), the polar cooler and the chamber.<br><img src="docs/images/air_system.png" alt="Air system"></td>
-</tr>
-<tr>
-<td><b>Filament & BOX</b> - the slots and the EXT spool with filament names and grams left, feed and pull back for the EXT spool, eject a slot, drying, <b>spool assignments</b>, which slot matches each Orca filament (and <b>Sync from box</b>), spool weight, Spoolman, <b>slicer slots</b> and <b>purge per material</b>.<br><img src="docs/images/filament_box.png" alt="Filament and BOX"></td>
-<td><b>Presets & night mode</b> - the four preheat presets, night mode and <b>drying on the bed</b>, held to the printer's own limits.<br><img src="docs/images/presets_night.png" alt="Presets and night mode"></td>
-</tr>
-<tr>
-<td><b>System</b> - small system log, Wi-Fi awake, Klipper priority, <b>board fan</b>, <b>Fluidd box panel</b>, <b>filament &amp; movement</b>, printer sounds and backups, plus <b>tuning results</b> (with Chamber Z) and <b>maintenance</b>. Changed only while idle; anything that restarts Klipper asks first.<br><img src="docs/images/system.png" alt="System"></td>
-<td><b>Plugin settings</b> - printer address, access code, API key, Set up and its checks, notices and updates.<br><img src="docs/images/plugin_settings.png" alt="Plugin settings"></td>
-</tr>
-<tr>
-<td><b>History</b> - the last prints with how each ended, time and filament, totals for all prints, and maintenance.<br><img src="docs/images/history.png" alt="History"></td>
-<td></td>
-</tr>
-</table>
-
-## The WarRig panel in Prepare
-
-<img align="right" src="docs/images/panel.png" alt="WarRig panel" width="300">
-
-Press **Open the WarRig panel in Prepare** on the Overview, then go to the **Prepare** tab - OrcaSlicer only shows
-plugin panels in Prepare and Preview. It sits beside the 3D view and follows the printer live.
-
-**This print will use** - every setting for the next print and where it comes from: **FILE** (set here or in Orca),
-**PRINTER** (the printer's saved setting), **SCREEN** (picked on the printer screen) or **ORCA**.
-
-**This print only** - back to "Printer" after Orca sends the print:
-
-- **Bed mesh** - printer setting, probe, or use the saved mesh.
-- **Z tilt** - printer setting, level, or skip.
-- **Reload filament** - printer setting, reload, or keep what is in the head.
-- **After the print** - printer setting, leave in the head, or back to the tube.
-- **Polar cooler** - printer setting, on, or off.
-- **Colour → BOX slot** - same number (filament 1 from S1, 2 from S2...), a slot you pick, or the external spool for a
-  filament past the BOX's slots.
-
-**Last print** - when the print starts, the panel shows what the printer used, and why when it differs.
-
-<br clear="right">
-
-## When you slice
-
-The **WarRig print start** step writes this print's choices into the file just before `PRINT_START`, so they go with
-the file - the Print button, a USB stick or a later upload. An exported file keeps them.
-
-OrcaSlicer then shows a notice:
-
-- what the print will use;
-- a warning when the file starts on a filament the BOX doesn't have (it prints from the external spool with the BOX
-  off, so load it first or pick a BOX slot);
-- a file sliced for another nozzle size than the one on the printer;
-- firmware retraction on the printer but not in the Orca profile.
-
-When the print starts, the printer reports what it actually used and the plugin compares it: green when it matches,
-amber with the reason when it doesn't.
-
-## Where each option lives
-
-| Label | Means |
+| Page | What's on it |
 |---|---|
-| **SET ON PRINTER** | Saved on the printer. Changing it here, on the screen or in Companion changes it everywhere. |
-| **SET IN ORCA** | Part of Orca's profiles or this file. It goes into the G-code when you slice. |
-| **THIS PRINT ONLY** | Picked in the WarRig panel and written into the G-code. Used once. |
+| **Overview** | The print with Pause and Stop, objects map with speed and Skip, temperatures, BOX and EXT spool, last print, health report |
+| **Before print** | Build plate, bed mesh and map, Z tilt, keep filament in head, faster and anti-ooze start, preheat, heat soak, Z offsets per plate and material |
+| **During print** | Quiet mode, runout sensor, power-loss resume, TPU speed, timelapse, chamber pre-heat, pause at layer, measured PA |
+| **After print** | Filament in head, light off, clean air, auto power off, part ready alert |
+| **Filament & BOX** | Slots and grams left, spool assignments, Sync from box, feed, pull back, eject, purge per material, Spoolman |
+| **Presets & night mode** | Preheat presets, night mode, drying on the bed |
+| **System** | Board fan, filament & movement, sounds, backups, tuning results, maintenance |
+| **Air system** | Air modes, live fan speeds, polar cooler |
+| **History** | Last prints and totals |
 
-## How it talks to the printer
+On a Q2C, which has no chamber heater, the chamber options are hidden.
 
-<p align="center"><img src="docs/images/ecosystem.png" alt="How the plugin talks to the printer" width="100%"></p>
+<details>
+<summary><b>More pictures</b></summary>
 
-The printer is the hub. The plugin uses **WarRig Link** - records in the printer's own Moonraker database, no extra
-service - and Klipper's saved variables, the same as the WarRig screen and WarRig Companion:
+| | |
+|---|---|
+| **Before print**<br><img src="docs/images/print_start.png" alt="Before print"> | **During print**<br><img src="docs/images/printing_after.png" alt="During print"> |
+| **After print**<br><img src="docs/images/after_print.png" alt="After print"> | **Filament & BOX**<br><img src="docs/images/filament_box.png" alt="Filament and BOX"> |
+| **Presets & night mode**<br><img src="docs/images/presets_night.png" alt="Presets and night mode"> | **System**<br><img src="docs/images/system.png" alt="System"> |
+| **Air system**<br><img src="docs/images/air_system.png" alt="Air system"> | **History**<br><img src="docs/images/history.png" alt="History"> |
+| **Plugin settings**<br><img src="docs/images/plugin_settings.png" alt="Plugin settings"> | |
 
-- `warrig.info` - the printer runs WarRig, which build, which features and which limits. No record = everything locked.
-- `warrig.clients` - the WarRig screen checks in every minute. When it stops (stock screen), everything is locked.
-- `warrig.settings` - the shared settings; every write is checked against the printer's limits.
-- `warrig.box` - the live BOX slots and the external spool.
-- `warrig.next_print` - colour → BOX slot; the screen answers in `warrig.next_print_ack`.
-- This print's choices travel in the G-code as saved variables (`warrig_once_*`), the same ones the screen's Start
-  print page sets. `PRINT_START` reads them, uses them and resets them, then reports what it used.
+</details>
 
-Only addresses on your home network (or Tailscale) are accepted. The printer is read in the background, so OrcaSlicer
-never waits for the network, and faster while it prints than when it is idle.
+## The WarRig panel
+
+Press **Open the WarRig panel in Prepare** on the Overview, then go to Prepare. It shows what the next print will use,
+and lets you pick for **this print only**: bed mesh, Z tilt, reload filament, after the print, polar cooler and the BOX
+slot for each colour. With no slot picked, filament 1 prints from S1, 2 from S2 and so on.
+
+The choices are written into the file when you slice, so they also work from a USB stick. After the start, the printer
+reports what it really used: green when it matches, amber with the reason when it doesn't.
+
+<details>
+<summary><b>Picture of the panel</b></summary>
+<p align="center"><img src="docs/images/panel.png" alt="WarRig panel" width="300"></p>
+</details>
 
 ## Safety
 
-- Nothing is written to a printer that isn't running WarRig, is on the stock screen, or runs a newer WarRig Link than
-  the plugin knows.
-- System switches only change while the printer is idle. Anything that restarts Klipper (switching the board fan between
-  Stock and a level, faster probing moves) asks first, and "Small system log" asks before older log entries are deleted.
-- Restart the printer only works while the printer is stopped, and asks first.
+- Everything is locked when the printer isn't running WarRig or is on the stock screen.
+- System switches only change while the printer is idle. Anything that restarts Klipper asks first.
 - Skip an object asks first and can't be undone for that print. Stop asks twice.
-- "Turn everything off (like stock)" is refused while printing.
-- Temperatures are held to the printer's own limits.
-- The slicing step never stops an export: if something goes wrong, the file is left as sliced and a notice says why.
+- Temperatures are held to the printer's own limits. Only home network and Tailscale addresses are accepted.
 
-## FAQ
+## Help
 
-**OrcaSlicer asks for an access code to connect.** That window is for other printer brands. Use the Wi-Fi icon >
-**Octo/Klipper** with the printer's address instead.
+<details>
+<summary><b>Common questions</b></summary>
 
-**The tab says "Access code needed".** The printer's access code is on. Type it in Plugin settings > Access code
-(Settings > Network on the printer shows it).
+- **OrcaSlicer asks for an access code to connect** - that window is for other printer brands. Use **Octo/Klipper**.
+- **"Access code needed"** - type the printer's code (Settings > Network on the printer) in Plugin settings.
+- **"Restart OrcaSlicer once"** - access to the printer was refused. Restart OrcaSlicer and say yes.
+- **"The printer is on the stock screen"** - switch WarRig back on at the printer. The tab unlocks in about a minute.
+- **"Filament box stopped" (or another part)** - the printer stopped itself to be safe. Check the message first, then
+  press **Restart the printer**.
+- **The panel doesn't open** - it's in the Prepare tab. OrcaSlicer hides plugin panels on other tabs.
+- **Sync from box doesn't change the filaments** - run it from **Plugins > WarRig sync filaments from box**. Check the
+  colours in Prepare afterwards: OrcaSlicer can't set them from a plugin yet.
 
-**The tab says "Restart OrcaSlicer once".** OrcaSlicer asked whether WarRig may reach a new printer address and the
-answer was no. Restart OrcaSlicer and say yes.
+</details>
 
-**The tab says "The printer is on the stock screen".** WarRig is switched off on the printer, so everything is locked.
-Switch WarRig back on at the printer; the tab unlocks within a minute or so.
+<details>
+<summary><b>How it talks to the printer</b></summary>
+<p align="center"><img src="docs/images/ecosystem.png" alt="How the plugin talks to the printer" width="100%"></p>
 
-**The tab says "Filament box stopped" (or another part).** The printer stopped itself to be safe. Check what the
-message says, then press **Restart the printer**. A print that was running can be resumed on the printer screen.
+The printer is the hub. The plugin uses WarRig Link (records in the printer's own Moonraker database) and Klipper's
+saved variables, the same as the printer screen and WarRig Companion. No extra service is needed.
 
-**Open the WarRig panel does nothing.** It opened in the Prepare tab - OrcaSlicer hides plugin panels on other tabs.
-
-**Can I skip the bed cooling wait from OrcaSlicer?** No - press **Skip wait** on the printer screen. The Overview shows
-the wait so you know why the print hasn't started yet.
-
-**The last print shows amber.** The printer did something other than what you picked, and the notice says why - for
-example, keep filament in head only works when the head still holds the same slot, and a missing saved mesh is probed
-once.
-
-**Colour → BOX slot.** With no slot picked, filament 1 prints from S1, filament 2 from S2 and so on. A filament past the
-BOX's slots prints from the external spool. A slot you pick in the panel goes into the file for that print only.
-
-**Can it change Orca's filament list to match the BOX?** No. Filament & BOX shows which slot matches which filament;
-you pick the filaments in Prepare and the slot for each colour in the WarRig panel.
+</details>
 
 ## License
 
-WarRig for OrcaSlicer is free software under the **GNU Affero General Public License v3.0** - the same licence as
-OrcaSlicer. You may use, study, change and share it; if you share a changed version, it must stay under the same
-licence with its source. See [LICENSE](LICENSE).
+Free software under the **GNU AGPL v3.0**, the same licence as OrcaSlicer. If you share a changed version, it must stay
+under the same licence with its source. See [LICENSE](LICENSE).
 
 ## Disclaimer
 
