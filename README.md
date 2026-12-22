@@ -4,10 +4,10 @@
 
 <p align="center">
   <a href="https://github.com/RuntimeRangerVS/WarRigOrcaslicerPlugin/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/RuntimeRangerVS/WarRigOrcaslicerPlugin?label=download&color=ff7a12"></a>
-  <img alt="Plugin" src="https://img.shields.io/badge/plugin-1.8.5-ff7a12">
+  <img alt="Plugin" src="https://img.shields.io/badge/plugin-1.8.6-ff7a12">
   <img alt="Printer" src="https://img.shields.io/badge/printer-QIDI%20Q2%20%2F%20Q2C-ff7a12">
   <img alt="OrcaSlicer" src="https://img.shields.io/badge/OrcaSlicer-2.5%20or%20newer-555">
-  <img alt="WarRig" src="https://img.shields.io/badge/WarRig-V1.4-555">
+  <img alt="WarRig" src="https://img.shields.io/badge/WarRig-V1.5-555">
   <img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0-555">
 </p>
 
@@ -32,7 +32,7 @@ left exactly as OrcaSlicer makes it.
 
 ## Contents
 
-- [What's new in 1.8.5](#whats-new-in-185)
+- [What's new in 1.8.6](#whats-new-in-186)
 - [Install](#install)
 - [Connect to your printer](#connect-to-your-printer)
 - [Set up OrcaSlicer](#set-up-orcaslicer)
@@ -48,28 +48,26 @@ left exactly as OrcaSlicer makes it.
 
 ---
 
-## What's new in 1.8.5
+## What's new in 1.8.6
 
-Matched to the newest WarRig, which now also runs on the **QIDI Q2C**.
+Matched to the newest WarRig.
 
-The Q2C has no chamber heater, so on a Q2C the plugin hides what the printer screen hides:
+- **Material Z offsets** (Before print) - PLA, PETG, TPU, ABS / ASA and PA / PC each have their own Z offset, shared
+  with the printer screen. Add others from the list, such as PLA Silk or PETG-CF, and remove them again.
+- The offset is added to the plate's offset when the next print starts. The first material of the print counts.
+- **Plate Z offsets** now have the same limit as the printer screen, -0.2 to +0.2 mm (it was 0.5). If you set a plate
+  beyond that before, check it once: the old value stays saved on the printer until you change it.
 
-- **Overview** - no chamber temperature.
-- **Before print and During print** - no heat soak or chamber pre-heat.
-- **Presets & night mode** - no chamber column, and Dry on the bed uses the bed only.
-- **Air system** - the third mode is Circulation instead of Heating, with no exhaust fan or chamber row.
-- **Tuning results** - no Chamber Z.
-
-Chamber settings are also refused on a Q2C, so they can't be switched on by mistake. Nothing changes on a Q2.
+Material Z offsets need WarRig's print macros revision 109. On the printer: Settings > Updates > Re-install print macros.
 
 ---
 
 ## Install
 
-Plugin 1.8.5 is made for the newest WarRig. You need a QIDI Q2 or Q2C running WarRig,
+Plugin 1.8.6 is made for the newest WarRig. You need a QIDI Q2 or Q2C running WarRig,
 OrcaSlicer 2.5 or newer, and the printer and PC on the same home network.
 
-1. Download **WarRig_OrcaPlugin.zip** (plugin 1.8.5) from the
+1. Download **WarRig_OrcaPlugin.zip** (plugin 1.8.6) from the
    [latest release](https://github.com/RuntimeRangerVS/WarRigOrcaslicerPlugin/releases/latest)
    (or [download/WarRig_OrcaPlugin.zip](download/WarRig_OrcaPlugin.zip)).
 2. In OrcaSlicer open **Plugins** > **Install local plugin** and pick the zip - or close OrcaSlicer and unzip it so
@@ -129,7 +127,7 @@ cooling** wait and heat soak.
 
 Setup (A, B, C or your own) and start mode as picked on the printer, build plate, bed mesh (Stock / Area only / Whole
 bed), reuse bed mesh (No / If same / Always), Z tilt (Every print / Before nozzle clean / Skip), faster probing moves,
-**keep filament in head**, faster print start, **anti-ooze start**, preheat early, heat soak, the Z offset and first-layer bed boost for each plate, and a
+**keep filament in head**, faster print start, **anti-ooze start**, preheat early, heat soak, the Z offset and first-layer bed boost for each plate, a **Z offset for each material**, and a
 **bed mesh map** of the saved mesh.
 
 <p align="center"><img src="docs/images/print_start.png" alt="Before print" width="100%"></p>

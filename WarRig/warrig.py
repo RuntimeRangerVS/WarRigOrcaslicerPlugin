@@ -5,7 +5,7 @@
 # name = "WarRig"
 # description = "WarRig Firmware Mod for the QIDI Q2: the printer's WarRig options in a WarRig tab, a WarRig panel in Prepare, with this print's choices written into the G-code when you slice, and a read-back of what the printer used."
 # author = "RuntimeRangerVS"
-# version = "1.8.5"
+# version = "1.8.6"
 # ///
 """WarRig for OrcaSlicer.
 
@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-PLUGIN_VERSION = "1.8.5"
+PLUGIN_VERSION = "1.8.6"
 LINK_APIS = (1, 2)               # WarRig Link contract versions this plugin knows
 CLIENT_NAME = "slicer"
 
@@ -64,9 +64,9 @@ VARS = {
     "warrig_orca_slots":  {"default": 0, "values": (0, 1), "macros": 66},     # 1 = filament 1 = S1, 2 = S2 ... (WarRig profile)
     "warrig_cz_on":       {"default": 0, "values": (0, 1), "macros": 66},     # Chamber Z: follows the chamber heat (needs a kept test)
     "warrig_plate_pick":  {"default": "auto", "values": ("auto", "smooth", "cool", "textured")},
-    "warrig_pz_smooth":   {"default": 0.0, "range": (-0.5, 0.5)},
-    "warrig_pz_cool":     {"default": 0.0, "range": (-0.5, 0.5)},
-    "warrig_pz_textured": {"default": 0.0, "range": (-0.5, 0.5)},
+    "warrig_pz_smooth":   {"default": 0.0, "range": (-0.2, 0.2)},
+    "warrig_pz_cool":     {"default": 0.0, "range": (-0.2, 0.2)},
+    "warrig_pz_textured": {"default": 0.0, "range": (-0.2, 0.2)},
 }
 READ_ONLY_VARS = ("warrig_skew_xy",)
 # V1.0: options the screen shows as one choice, made of two saved variables (same mapping as the screen)
@@ -449,6 +449,69 @@ def _num(v, default=0):
             return default
 
 
+# (print macros 109) Z offset per material, added to the plate's when the print starts. One saved variable,
+# "PLA:0,PETG|PCTG:20,..." in um: the longest word found in the print's first material counts, a later entry wins a
+# tie. The five families are always written, so a material never falls through to a shorter word.
+MZ_MACROS = 109
+MZ_MAX = 14
+MZ_LIMIT = 200
+MZ_FAMILIES = (("PLA", "PLA"), ("PETG", "PETG|PCTG"), ("TPU", "TPU|TPE|PEBA"), ("ABS / ASA", "ABS|ASA"),
+               ("PA / PC", "PA|PC|NYLON"))
+MZ_MATERIALS = (
+    ("PLA Silk", "SILK"), ("PLA Wood", "WOOD"), ("PLA Glow", "GLOW|LUMINOUS"), ("PLA-CF", "PLA-CF"), ("PLA-GF", "PLA-GF"),
+    ("PETG Rapido", "PETG RAPIDO|PETG-HS"), ("PETG-CF", "PETG-CF"), ("PETG-GF", "PETG-GF"), ("ABS", "ABS"),
+    ("ABS-CF", "ABS-CF"), ("ABS-GF", "ABS-GF"), ("ASA", "ASA"), ("ASA-Aero", "ASA-AERO"), ("ASA-CF", "ASA-CF"),
+    ("PC", "PC"), ("PC/ABS-FR", "PC/ABS|PC-ABS"), ("HIPS", "HIPS"), ("TPU 95A-HF", "95A-HF|TPU95A-HF"),
+    ("TPU 64D", "64D"), ("TPU-Aero", "TPU-AERO"), ("TPU-GF", "TPU-GF"), ("PEBA", "PEBA"), ("TPEE", "TPEE"),
+    ("PA / Nylon", "PA6|PA12|NYLON|PA"), ("PA6-CF", "PA6-CF|PA-CF|NYLON-CF"), ("PA12-CF", "PA12-CF"),
+    ("PA-GF", "PA-GF|PA6-GF|PPA-GF"), ("UltraPA", "ULTRAPA"), ("UltraPA-CF25", "ULTRAPA-CF"), ("PAHT-CF", "PAHT-CF"),
+    ("PAHT-GF", "PAHT-GF|PAHT"), ("PPA", "PPA"), ("PET-CF", "PET-CF"), ("PET-GF", "PET-GF"), ("PPS-CF", "PPS-CF"),
+    ("PPS-GF", "PPS-GF|PPS"), ("PVA", "PVA"), ("BVOH", "BVOH"), ("PP", "PP"), ("POM", "POM"))
+
+
+def mz_parse(text):
+    """The saved text -> [[words, um], ...]: the five families first, then the added materials."""
+    out = [[m, 0] for _, m in MZ_FAMILIES]
+    for ent in str(text or "").split(","):
+        words, sep, um = ent.rpartition(":")
+        if not sep or not re.fullmatch(r"[A-Z0-9 |/+._-]{1,47}", words):
+            continue
+        um = max(-MZ_LIMIT, min(MZ_LIMIT, _num(um)))
+        for e in out:
+            if e[0] == words:
+                e[1] = um
+                break
+        else:
+            if len(out) < MZ_MAX:
+                out.append([words, um])
+    return out
+
+
+def mz_text(entries):
+    return ",".join("%s:%d" % (w, um) for w, um in entries)
+
+
+def mz_used(entries, material):
+    """The entry a material uses, the same rule as PRINT_START: its place in the list, -1 for none."""
+    name, best, size = str(material or "").upper(), -1, 0
+    for i, (words, _) in enumerate(entries):
+        for w in words.split("|"):
+            if w and len(w) >= size and w in name:
+                best, size = i, len(w)
+    return best
+
+
+def mz_view(text):
+    """For the page: every entry with its name, and the materials that can still be added."""
+    ent = mz_parse(text)
+    names = dict((m, n) for n, m in MZ_MATERIALS)
+    fam = len(MZ_FAMILIES)
+    have = [w for w, _ in ent[fam:]]
+    return {"list": [{"m": w, "name": MZ_FAMILIES[i][0] if i < fam else names.get(w, w), "um": um, "own": i >= fam}
+                     for i, (w, um) in enumerate(ent)],
+            "add": [{"m": m, "name": n} for n, m in MZ_MATERIALS if m not in have] if len(ent) < MZ_MAX else []}
+
+
 class WarRig:
     """One printer. Every call that touches the printer can raise LinkError."""
 
@@ -505,6 +568,7 @@ class WarRig:
         out["api_ok"] = self.api_ok()
         out["macros"] = self.macros
         out["vars"] = {k: self.vars.get(k, VARS[k]["default"]) for k in VARS}
+        out["mz"] = mz_view(self.vars.get("warrig_mz"))
         out["vars"]["warrig_skew_measured"] = bool(self.vars.get("warrig_skew_xy"))
         # what is in the head and how many BOX slots there are (for the external spool, EXT)
         out["vars"]["last_load_slot"] = str(self.vars.get("last_load_slot") or "")
@@ -731,6 +795,51 @@ class WarRig:
                 lines.append("SAVE_VARIABLE VARIABLE=warrig_start_mode VALUE=3")
         self.mr.gcode("\n".join(lines))
         # the person made their own choice: the screen's one-time "back to stock" must not undo it
+        try:
+            self.set_conf({"mods_stock": 1}, check=False)
+        except LinkError:
+            pass
+        return True
+
+    def material_z(self, action, match, mm=0):
+        """Z offset per material, like the screen (Z offset > Plate offsets > Materials): set, add or remove."""
+        self._need_link()
+        if self.macros and self.macros < MZ_MACROS:
+            raise LinkError("Needs newer WarRig print macros. On the printer: Settings > Updates > Re-install print macros.")
+        self._live_vars()
+        ent = mz_parse(self.vars.get("warrig_mz"))
+        fam = len(MZ_FAMILIES)
+        at = next((i for i, e in enumerate(ent) if e[0] == match), -1)
+        own = next((i for i, e in enumerate(ent) if i >= fam and e[0] == match), -1)
+        if action == "set":
+            if at < 0:
+                raise LinkError("That material isn't in the list any more. Refresh.")
+            try:
+                um = int(round(float(mm) * 1000))
+            except (TypeError, ValueError, OverflowError):
+                raise LinkError("Not a number.")
+            if not -MZ_LIMIT <= um <= MZ_LIMIT:
+                raise LinkError("Keep it between -0.20 and 0.20 mm.")
+            ent[at][1] = um
+        elif action == "add":
+            name = next((n for n, m in MZ_MATERIALS if m == match), None)
+            if name is None:
+                raise LinkError("Not a material WarRig knows.")
+            if own >= 0:
+                return True
+            if len(ent) >= MZ_MAX:
+                raise LinkError("The list is full. Remove a material first.")
+            used = mz_used(ent, name)      # starts from what it used until now
+            ent.append([match, ent[used][1] if used >= 0 else 0])
+        elif action == "remove":
+            if own < 0:
+                raise LinkError("That material can't be removed.")
+            del ent[own]
+        else:
+            raise LinkError("Unknown option.")
+        text = mz_text(ent)
+        self.mr.gcode("SAVE_VARIABLE VARIABLE=warrig_mz VALUE='\"%s\"'" % text)
+        self.vars["warrig_mz"] = text
         try:
             self.set_conf({"mods_stock": 1}, check=False)
         except LinkError:
@@ -1622,9 +1731,15 @@ function pStart(){var d=busy(),h=head('Before print','Printer defaults for every
  if(!q2c())h+=row('Heat soak',mac()&&mac()<44?'Needs the newest WarRig print macros':'Waits with a hot chamber before probing - only prints that heat the chamber (ABS, ASA, PC, PA). Off = prints as soon as it is hot (stock).',segVar('warrig_soak',[[0,'Off'],[5,'5 min'],[10,'10'],[15,'15'],[20,'20'],[30,'30']]));
  h+='</div></div><div class="cola">'+legend()+meshBox();
  h+='<div class="box"><div class="h" style="font-size:17px">Plate Z offsets'+TP+'</div><div class="sub" style="margin:2px 0 6px">Added to the saved Z offset for that plate, in mm.</div>';
- ['smooth','textured','cool'].forEach(function(k){var v=Number(V('warrig_pz_'+k)||0);h+='<div class="kv" style="align-items:center"><span style="text-transform:capitalize">'+k+'</span><input class="n" type="number" step="0.005" min="-0.5" max="0.5" value="'+v.toFixed(3)+'" data-pz="'+k+'"></div><div class="kv" style="align-items:center"><span class="sub">First layer bed</span>'+segVar('warrig_fl_'+k,[[0,'+0'],[5,'+5 °C'],[10,'+10 °C']])+'</div>';});
- h+='</div><button class="btn" data-act="stock"'+(d?' disabled':'')+'>Turn everything off (like stock)</button>';
+ ['smooth','textured','cool'].forEach(function(k){var v=Number(V('warrig_pz_'+k)||0);h+='<div class="kv" style="align-items:center"><span style="text-transform:capitalize">'+k+'</span><input class="n" type="number" step="0.01" min="-0.2" max="0.2" value="'+mm2(v)+'" data-pz="'+k+'"></div><div class="kv" style="align-items:center"><span class="sub">First layer bed</span>'+segVar('warrig_fl_'+k,[[0,'+0'],[5,'+5 °C'],[10,'+10 °C']])+'</div>';});
+ h+='</div>'+mzBox()+'<button class="btn" data-act="stock"'+(d?' disabled':'')+'>Turn everything off (like stock)</button>';
  h+='</div></div>';return h;}
+function mm2(v){v=Number(v)||0;return Math.abs(v*100-Math.round(v*100))<0.001?v.toFixed(2):v.toFixed(3);}
+function mzBox(){var z=P().mz;if(!z||!z.list)return '';var old=mac()&&mac()<109,h='<div class="box"><div class="h" style="font-size:17px">Material Z offsets'+TP+'</div><div class="sub" style="margin:2px 0 6px">'+(old?'Needs the newest WarRig print macros.':'Added to the plate\'s offset when the print starts, in mm. Plus lifts the nozzle, minus presses it closer. The first material of the print counts.')+'</div>';
+ if(old)return h+'</div>';
+ z.list.forEach(function(x){h+='<div class="kv" style="align-items:center"><span>'+esc(x.name)+(x.own?' <button class="btn" style="padding:2px 8px;min-height:0;margin-left:4px" title="Remove '+esc(x.name)+'" aria-label="Remove '+esc(x.name)+'" data-mzdel="'+esc(x.m)+'">&times;</button>':'')+'</span><input class="n" type="number" step="0.01" min="-0.2" max="0.2" value="'+mm2(x.um/1000)+'" aria-label="'+esc(x.name)+' Z offset" data-mz="'+esc(x.m)+'"></div>';});
+ h+=z.add&&z.add.length?'<select data-mzadd="1" aria-label="Add a material" style="width:100%;margin-top:8px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--inp);color:var(--tx);font:inherit"><option value="">Add a material…</option>'+z.add.map(function(x){return '<option value="'+esc(x.m)+'">'+esc(x.name)+'</option>';}).join('')+'</select>':'<div class="sub" style="margin-top:6px">The list is full. Remove a material to add another.</div>';
+ return h+'<div class="sub" style="margin-top:6px">Plate and material together never press the nozzle more than 0.2 mm down, unless the plate\'s own offset already does.</div></div>';}
 function pDuring(){var h=head('During print','Printer defaults. Off = like stock.');
  h+='<div class="cols"><div class="colm"><div class="lab">While printing</div><div class="card">';
  h+=row('Quiet mode','70% speed: slower, with softer corners. Silent: 70% and quiet X/Y motors (print macros revision 42 - test it first).',segPick('warrig_quiet',Number(V('warrig_quiet')||0),[[0,'Off'],[1,'70% speed'],[2,'Silent']],mac()&&mac()<42?[2]:null));
@@ -1855,6 +1970,7 @@ document.addEventListener('click',function(e){var b=e.target.closest('button,[da
  var bfn=b.getAttribute('data-boardfan');if(bfn!==null){var bv=Number(bfn),bc=Number(C('tw_fan',0));if(bv===bc)return;
   if(build()>=121&&bc>0&&bv>0){send({cmd:'set_conf',key:'tw_fan',value:bv});return;}   // (build 121) another level: no restart
   ask('Save the board fan setting?',build()>=121?'Klipper restarts to switch the board fan control on or off (about 30 seconds) - the BOX checks its slots again, like after any restart. Changing the level later needs no restart. If Klipper does not come back, the setting goes back at once.':'Klipper reads it only when it starts, so it restarts (about 30 seconds). If it does not come back, the setting goes back at once.',function(){send({cmd:'set_conf',key:'tw_fan',value:bv});},'Save');return;}
+ var mzd=b.getAttribute('data-mzdel');if(mzd!==null){send({cmd:'material_z',action:'remove',match:mzd});return;}
  var bdm=b.getAttribute('data-bdmat');if(bdm!==null){var hi2=document.getElementById('bdhours');if(hi2)bdHours=Math.max(1,Math.min(24,Number(hi2.value)||12));bdSel=Number(bdm);render();return;}
  var choice=b.getAttribute('data-spool');if(choice!==null){
  if(choice==='close'){editSpool=null;render();return;}
@@ -1891,6 +2007,8 @@ document.addEventListener('click',function(e){var b=e.target.closest('button,[da
  send({cmd:a});});
 document.addEventListener('change',function(e){var t=e.target;
  if(t.hasAttribute('data-pz')){send({cmd:'set_var',name:'warrig_pz_'+t.getAttribute('data-pz'),value:t.value});t.blur();return;}
+ if(t.hasAttribute('data-mz')){send({cmd:'material_z',action:'set',match:t.getAttribute('data-mz'),value:t.value});t.blur();return;}
+ if(t.hasAttribute('data-mzadd')){var mv=t.value;t.blur();if(mv)send({cmd:'material_z',action:'add',match:mv});return;}
  if(t.hasAttribute('data-confnum')){send({cmd:'set_conf',key:t.getAttribute('data-confnum'),value:Number(t.value)});t.blur();return;}
  if(t.hasAttribute('data-conftime')){var p=t.value.split(':');send({cmd:'set_conf',key:t.getAttribute('data-conftime'),value:Number(p[0])*60+Number(p[1]||0)});t.blur();return;}});
 var lastJ='',pending=false;
@@ -2525,6 +2643,10 @@ class Runtime:
             if cmd == "set_var":
                 self._need(r).set_var(msg.get("name"), msg.get("value"))
                 return self._done("Saved on the printer.")
+            if cmd == "material_z":
+                self._need(r).material_z(msg.get("action"), msg.get("match"), msg.get("value", 0))
+                self._wake.set()
+                return self._done("Saved on the printer. Used from the next print.")
             if cmd == "set_conf":
                 self._need(r).set_conf({msg.get("key"): msg.get("value")})
                 return self._done("Saved on the printer.")
